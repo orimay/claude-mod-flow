@@ -18,6 +18,12 @@ A config that no longer fits the project is the model's to repair. `start` and `
 /plugin install flow --marketplace orimay/claude-mod-flow
 ```
 
+Where `/plugin` is not offered (an editor extension), from a shell:
+
+```
+claude plugin install flow --marketplace orimay/claude-mod-flow
+```
+
 ## Use
 
 The model drives a run with `start`, `step`, `status`, `agent`, `pause` and `resume`. Ask for the work; the session starts the fitting flow and hands each step to its agent.
