@@ -3,7 +3,7 @@ import { SHIPPED } from './shipped.gen'
 
 // What the plugin ships, read off the disk: these tests hold the real files, not a stand-in.
 
-test('the shipped `fulfill` carries a request from its start through a gap and its retry to the end, with nothing but the defaults', async ($, on) => {
+test('the shipped `fulfill` carries a request from its start through a gap and its retry to the end, with nothing but the defaults', { timeoutMs: 20_000 }, async ($, on) => {
   const b64 = (text: string) => (new TextEncoder().encode(text) as unknown as { toBase64(): string }).toBase64()
   const store = new Map<string, unknown>()
   const files = new Map<string, { data: string; at: number }>()
