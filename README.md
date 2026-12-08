@@ -40,7 +40,7 @@ A folder that holds several projects lists them as `projects` in its own `.claud
 
 ## Proof
 
-The work is a queue of ACs, each with a check that can fail. `red` runs a check before the change and records that it fails; `prove` runs it on the checkpointed work and ticks the AC; `found` records a gap; `judge` ticks an AC no command can check. `proven` says whether the queue is proven, and the default flow ends only then.
+The work is a queue of ACs, each with a check that can fail. `red` runs a check before the change and records that it fails; given `check` and `wrong`, it replaces a check that is itself wrong, and the validation judges the reason; `prove` runs it on the checkpointed work and ticks the AC; `found` records a gap; `judge` ticks an AC no command can check. `proven` says whether the queue is proven, and the default flow ends only then.
 
 ## Workspaces
 

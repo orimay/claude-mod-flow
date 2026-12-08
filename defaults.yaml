@@ -31,7 +31,7 @@ flows:
         request itself, not only the ACs; use the work as its user would, whatever it is: run the
         code, read the text, follow the plan. An AC nothing could show false is a gap too. A check that would pass without the work proves nothing: the `red` tool with no AC lists what was seen of
         each check failing, and one that failed for another reason than its AC names, or was never
-        red for a reason that does not hold, is a gap. Record
+        red or had its check replaced for a reason that does not hold, is a gap. Record
         each reason with its evidence through the `found` tool (`check` when a command shows it, `judged` when only a verdict can). An AC without a check that you saw hold,
         you tick with the `judge` tool. You decide how to show that it is broken: a test, a probe,
         a measurement, a reading. No form is required, and a gap needs no script to count; you do
@@ -45,7 +45,7 @@ flows:
       max: 3
       agent: start   # the worker that built it closes the gaps, with what it knows
       isolated: true
-      prompt: Close every gap the validation found (the open ACs in the queue), test-first as before (a gap recorded with a check was seen red already; the `red` tool with no AC shows which). Prove each that has a check with the `prove` tool; the rest the validation judges again.
+      prompt: Close every gap the validation found (the open ACs in the queue), test-first as before (a gap recorded with a check was seen red already; the `red` tool with no AC shows which). A gap whose check is itself wrong (a stale tool, a path that is not there) gets the right one through the `red` tool with `check` and `wrong`; never edit the queue by hand. Prove each that has a check with the `prove` tool; the rest the validation judges again.
       then:
         - { to: validate, when: { check: flow proven --checked } }
 

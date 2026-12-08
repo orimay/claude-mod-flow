@@ -147,3 +147,22 @@ test('unproven: open, hand-ticked, stale and waiting ACs each say why; `checked`
   expect(reasons[5]).toContain('claims a quality')
   expect((await unproven(b, true)).map(u => u.text)).toEqual(['a', 'b', 'c', 'it works properly'])
 })
+
+test('red: a check that is wrong is replaced, with the reason, and the validation reads what it was', async () => {
+  const exits: Record<string, number> = { 'old-bin test': 1, 'new-bin test': 0, 'other test': 1 }
+  const { b, kept } = bench('- [ ] AC: the suite passes :: old-bin test\n', exits)
+  expect((await red(b, '1', { check: 'new-bin test' })).say).toContain('say in `wrong` why')
+  expect((await red(b, '1', { check: 'true', wrong: 'old-bin is a stale tool' })).ok).toBe(false)
+  expect(kept.queue).toBe('- [ ] AC: the suite passes :: old-bin test\n')
+
+  // The right check passes already: the gap was the check's own.
+  expect(await red(b, '1', { check: 'new-bin test', wrong: 'old-bin is a stale tool' })).toMatchObject({ ok: true })
+  expect(kept.queue).toBe('- [ ] AC: the suite passes :: new-bin test\n')
+  expect(await redStates(b)).toBe('1: [ ] the suite passes — never red, its author says: old-bin is a stale tool (its check was `old-bin test`)')
+  expect(await prove(b, '1')).toMatchObject({ ok: true })
+
+  // A proven AC whose check is replaced is open again, and the new check was seen to fail.
+  expect(await red(b, '1', { check: 'other test', wrong: 'new-bin skips half' })).toMatchObject({ ok: true })
+  expect(kept.queue).toBe('- [ ] AC: the suite passes :: other test\n')
+  expect(await redStates(b)).toBe('1: [ ] the suite passes — red (exit 1): ran other test (its check was `new-bin test`: new-bin skips half)')
+})

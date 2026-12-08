@@ -118,6 +118,7 @@ export async function step(ports: Ports, id: string, now: Now = async () => 0): 
   const [saved, config] = [await ports.load(), await ports.config()]
   const state = saved?.state ?? emptyState()
   const flow = effectiveFlow(config, state, saved?.snapshot)
+  if (state.done === true && id === 'end' && state.flow !== undefined) return { ok: true, say: `Flow "${state.flow}" is at its end already.` }
   if (flow === undefined || state.done === true) return { ok: false, say: 'no flow is running; start one first' }
   if (state.paused !== undefined) return { ok: false, say: pausedSay(state) }
   const refusal = await exitRefusal(state, flow, id, await probeOf(ports, saved, state, flow))

@@ -19,7 +19,7 @@ export type Receipt = {
 
 /** That a check was seen to fail, or why its author says it cannot. A check no one saw fail may
  * pass without the work, and then proves nothing. */
-export type Red = { at: number; exit?: number; output?: string; never?: string }
+export type Red = { at: number; exit?: number; output?: string; never?: string; swap?: { was: string; why: string } }
 
 /** What proving needs from outside. The mod gives files, the store and processes; a test gives
  * plain values. */
@@ -142,12 +142,13 @@ async function failing(b: Bench, cmd: string): Promise<{ exit: number; output: s
 }
 
 /** See one AC's check fail before the work is done (test-first), or record why it cannot. */
-export async function red(b: Bench, which: string, opts: { never?: string } = {}): Promise<Said> {
+export async function red(b: Bench, which: string, opts: { never?: string; check?: string; wrong?: string } = {}): Promise<Said> {
   const item = await pick(b, which)
   if ('say' in item) return { ok: false, say: item.say }
   const { text, cmd } = item.ac ?? { text: '', cmd: '' }
   const n = item.line + 1
   const refuse = (why: string) => ({ ok: false, say: `AC "${text}" not seen red: ${why}` })
+  if (opts.check !== undefined) return swap(b, item, opts.check, opts.wrong ?? '')
   if (cmd === '') return refuse('it has no check, so there is nothing to see fail; the judging step decides it')
   if (opts.never !== undefined) {
     const why = opts.never.trim()
@@ -164,6 +165,24 @@ export async function red(b: Bench, which: string, opts: { never?: string } = {}
   return { ok: true, say: `AC "${text}" seen red (exit ${r.exit}):\n${clampOutput(r.output, 20)}\nIt counts only if this is the failure the AC names, not a typo or a missing file: the validation reads it.` }
 }
 
+/** Replace an AC's check that is itself wrong (a stale tool, a path that is not there). The new
+ * one is run at once; where it passes, the gap was the check's own, and the reason stands for the
+ * failure no one can see. What the check was is kept for the validation. */
+async function swap(b: Bench, item: Item, check: string, wrong: string): Promise<Said> {
+  const { text, cmd } = item.ac ?? { text: '', cmd: '' }
+  const n = item.line + 1
+  const refuse = (why: string) => ({ ok: false, say: `AC "${text}" keeps its check: ${why}` })
+  const why = wrong.trim()
+  if (why === '') return refuse('say in `wrong` why its check is wrong; the validation judges the reason')
+  if (item.waits.length > 0) return refuse(BLOCKED(item))
+  const r = await failing(b, check)
+  if ('say' in r) return refuse(r.say)
+  if (!(await b.rewrite(queue => tickAc(queue, text, `- [ ] AC: ${text} :: ${check}`)))) return refuse(`it is no longer in ${b.path}`)
+  const kept = { at: await b.now(), swap: { was: cmd, why } }
+  await b.keepRed(redKey(b, text, check), r.exit === 0 ? { ...kept, never: why } : { ...kept, exit: r.exit, output: clampOutput(r.output) })
+  return { ok: true, say: `AC "${text}" has the check \`${check}\` now; it ${r.exit === 0 ? `passes already, so \`prove ${n}\` closes it` : `fails (exit ${r.exit})`}. The validation judges the reason: ${why}` }
+}
+
 const lastLine = (output: string) => output.trim().split('\n').at(-1)?.trim() ?? ''
 
 /** Each AC with what was seen of its check failing: what the validation reads. */
@@ -174,7 +193,8 @@ export async function redStates(b: Bench): Promise<string> {
       const { text, cmd } = item.ac ?? { text: '', cmd: '' }
       const seen = cmd === '' ? undefined : reds[redKey(b, text, cmd)]
       const state = cmd === '' ? 'no check: judged' : seen === undefined ? 'NOT seen red' : seen.never !== undefined ? `never red, its author says: ${seen.never}` : `red (exit ${seen.exit}): ${lastLine(seen.output ?? '')}`
-      return `${item.line + 1}: [${item.mark}] ${text} — ${state}`
+      const was = seen?.swap === undefined ? '' : ` (its check was \`${seen.swap.was}\`${seen.never === undefined ? `: ${seen.swap.why}` : ''})`
+      return `${item.line + 1}: [${item.mark}] ${text} — ${state}${was}`
     })
     .join('\n')
 }

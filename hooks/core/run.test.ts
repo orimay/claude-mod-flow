@@ -59,6 +59,9 @@ test('run: a run keeps the exits it started with when the config changes under i
   expect(await status(made)).toBe('flow "f" at step "start"; exit now: end')
   expect(await step(made, 'end')).toEqual({ ok: true, say: 'Flow "f" is at its end.' })
   expect(await status(made)).toBe('no flow is running (flows: f)')
+  // A run that ended by itself is asked to end: it has, and that is said.
+  expect(await step(made, 'end')).toEqual({ ok: true, say: 'Flow "f" is at its end already.' })
+  expect((await step(made, 'retry')).say).toBe('no flow is running; start one first')
   expect((await start(made, 'f')).ok).toBe(true)
   expect(held.saved?.state.run).toBe(2)
 })

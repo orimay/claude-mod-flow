@@ -95,6 +95,8 @@ const TOOLS = [
       properties: {
         ac: { type: 'string', description: "The AC: its line number in the queue, or a part of its text." },
         never: { type: 'string', description: 'Why its check cannot fail before the change, where it guards what already holds; the validation judges the reason.' },
+        check: { type: 'string', description: 'A command to replace its check with, where the check itself is wrong (a stale tool, a path that is not there). Run at once; needs `wrong`.' },
+        wrong: { type: 'string', description: 'Why the check it has is wrong; the validation judges the reason.' },
       },
     },
   },
@@ -586,9 +588,9 @@ export const register: Register = (on, options) => {
     return { result: await free($, done.say, { id: input.id, answer: input.answer.replace(/\s+/g, ' ').trim(), ...openOf(held.text).filter(q => q.id === input.id).map(q => (q.session === undefined ? {} : { session: q.session }))[0] }) }
   })
   on('tool.call', { tool: 'mcp__flow__red' }, async ($, e) => {
-    const input = e as unknown as { ac?: string; never?: string }
+    const input = e as unknown as { ac?: string; never?: string; check?: string; wrong?: string }
     const b = await bench($, e.agentId)
-    return input.ac === undefined ? { result: (await redStates(b)) || `no AC in ${b.path}` } : answer(await red(b, input.ac, input.never === undefined ? {} : { never: input.never }))
+    return input.ac === undefined ? { result: (await redStates(b)) || `no AC in ${b.path}` } : answer(await red(b, input.ac, { ...(input.never === undefined ? {} : { never: input.never }), ...(input.check === undefined ? {} : { check: input.check }), ...(input.wrong === undefined ? {} : { wrong: input.wrong }) }))
   })
   on('tool.call', { tool: 'mcp__flow__prove' }, async ($, e) => answer(await prove(await bench($, e.agentId), (e as unknown as { ac: string }).ac)))
   on('tool.call', { tool: 'mcp__flow__judge' }, async ($, e) => {
@@ -676,22 +678,34 @@ export const register: Register = (on, options) => {
 
   // After a turn of the step's agent the run takes the exit that holds, and the next step's
   // agent gets what the last one said. Where it stays, the session is told why.
+  // What an agent's turn left to say while the session's own turn runs would reach the session
+  // after that turn, when the run may stand elsewhere: it waits for the turn's end, and is said
+  // only if the run still stands as it did.
+  let busy = false
+  let kept: { text: string; at: string } | undefined
+  const stands = async (run: Ports) => JSON.stringify((await run.load())?.state)
+  on('turn.start', async (_, e, next) => {
+    if (e.agentId === undefined) busy = true
+    return next(e)
+  })
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     await redraw($).catch(() => undefined)
+    if (e.agentId === undefined) busy = false
     if (e.isAborted) return done
     const run = await ports($)
     if (e.agentId === undefined) {
+      const late = kept !== undefined && kept.at === (await stands(run)) ? kept.text : undefined
+      kept = undefined
       // A started flow ends at `end`, not wherever the session's turn ran out.
-      const waits = await idle(run)
-      const put = waits ?? (await relay($, run)) ?? (await stale($, run)) ?? (await owed($, run))
+      const put = late ?? (await idle(run)) ?? (await relay($, run)) ?? (await stale($, run)) ?? (await owed($, run))
       if (put !== undefined) await heard($, [put, await advice($)].filter(n => n !== undefined).join('\n'))
       return done
     }
     const moved = await afterTurn(run, e.agentId, () => $.clock.now())
     if (moved === undefined) return done
     const said = `From ${moved.from}:\n${e.answer}`
-    const tell = (text: string) => heard($, `${text}\n${said}`)
+    const tell = async (text: string) => (busy ? void (kept = { text: `${text}\n${said}`, at: await stands(run) }) : heard($, `${text}\n${said}`))
     if ('again' in moved) {
       const back = await give($, run, `${STEP_UNDONE(moved.held)}`)
       if (!back.ok) await tell(`${moved.held}\n${back.say}`)

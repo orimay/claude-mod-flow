@@ -186,6 +186,8 @@ test('an agent that leaves its step undone is sent back once, and a session that
     told.push(e.text)
     return { text: e.text }
   })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('clock.now', () => ({ value: 1 }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
 
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
@@ -204,6 +206,24 @@ test('an agent that leaves its step undone is sent back once, and a session that
   await $.turn.complete({ answer: 'cannot: no pnpm here', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'a1' })
   expect(sent.length).toBe(1)
   expect(told[1]).toBe('no exit of step "start" holds yet:\n- ship: {"command":"^pnpm test"}: no such successful call by start-1 after its last edit\nFrom start-1:\ncannot: no pnpm here')
+
+  // Said while the session's own turn runs, it waits for that turn's end, and is said only if the run still stands as it did.
+  await $.turn.start({ text: 'look', turnId: 'm3' })
+  await $.tool.call({ tool: 'mcp__flow__agent', message: 'again' })
+  await $.turn.complete({ answer: 'q?', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't3', agentId: 'a1' })
+  await $.turn.complete({ answer: 'no', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't4', agentId: 'a1' })
+  expect(told.length).toBe(2)
+  await $.turn.complete({ answer: 'looked', reason: 'answer', durationMs: 1, isAborted: false, turnId: 'm3' })
+  expect(told.length).toBe(3)
+  expect(told[2]).toContain('From start-1:\nno')
+
+  await $.turn.start({ text: 'look', turnId: 'm4' })
+  await $.tool.call({ tool: 'mcp__flow__agent', message: 'again' })
+  await $.turn.complete({ answer: 'q?', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't5', agentId: 'a1' })
+  await $.turn.complete({ answer: 'no', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't6', agentId: 'a1' })
+  await $.tool.call({ tool: 'mcp__flow__pause' })
+  await $.turn.complete({ answer: 'paused it', reason: 'answer', durationMs: 1, isAborted: false, turnId: 'm4' })
+  expect(told.slice(3).filter(t => t.includes('From start-1'))).toEqual([])
 })
 
 const GUARDED =
