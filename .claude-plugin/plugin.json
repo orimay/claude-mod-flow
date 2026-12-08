@@ -1,0 +1,11 @@
+{
+  "name": "flow",
+  "version": "0.1.0",
+  "description": "Work goes through a flow of steps defined as data: each step has its agent, its instructions and exits that hold only when proven.",
+  "author": { "name": "Dmitrii Baranov", "email": "dmitrii.a.baranov@gmail.com" },
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "engines": {
+    "claude-code": ">=2.1.335"
+  }
+}

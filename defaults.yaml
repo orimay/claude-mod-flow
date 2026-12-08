@@ -1,0 +1,248 @@
+# Everything the plugin knows about tools, shells, version control and test runners.
+# The code holds mechanisms only. Layers, later wins: this file, ~/.claude/flow.yaml,
+# <project>/.claude/flow.yaml. Maps merge key by key, lists and scalars are replaced,
+# and `name: null` removes an entry.
+
+# The flow every project has until it says otherwise: what any request needs, whatever is built
+# and with whatever tools. A project lays its own way on it key by key (`instructions`, exits,
+# `write`), adds flows for its other kinds of request, or removes it with `fulfill: null`.
+flows:
+  fulfill:
+    start:
+      max: 3
+      isolated: true
+      prompt: >-
+        First read what the project says about how it is worked (AGENTS.md, CLAUDE.md, the skills and
+        recipes they name) and check what the request assumes against what is there: a premise that
+        does not hold goes into your report, you do not build on it. Turn the request into ACs in the
+        session's queue, each one thing a user would see, with a check that can fail; where no command
+        can tell, write the AC without one and the validation judges it. Work test-first: before the
+        change, the `red` tool runs an AC's check and records that it fails; it must fail for the reason
+        its AC names. Then make the change and prove each AC that has a check with the `prove` tool,
+        which refuses one whose check no one saw fail.
+      then:
+        - { to: validate, when: { check: flow proven --checked } }
+    validate:
+      max: 3
+      isolated: true
+      prompt: >-
+        Prove the work false: an AC unmet, something broken, an edge case unhandled. Find every such
+        reason, all of them in this one pass, so the worker gets the whole list at once. Read the
+        request itself, not only the ACs; use the work as its user would, whatever it is: run the
+        code, read the text, follow the plan. An AC nothing could show false is a gap too. A check that would pass without the work proves nothing: the `red` tool with no AC lists what was seen of
+        each check failing, and one that failed for another reason than its AC names, or was never
+        red for a reason that does not hold, is a gap. Record
+        each reason with its evidence through the `found` tool (`check` when a command shows it, `judged` when only a verdict can). An AC without a check that you saw hold,
+        you tick with the `judge` tool. You decide how to show that it is broken: a test, a probe,
+        a measurement, a reading. No form is required, and a gap needs no script to count; you do
+        not fix the work.
+      # The only work files its agent writes: what shows a gap, never the work.
+      write: ['**/*.test.*', '**/*.spec.*', '**/test/**', '**/tests/**', '**/__tests__/**', '**/e2e/**']
+      then:
+        - { to: end, when: { check: flow proven } }
+        - retry
+    retry:
+      max: 3
+      agent: start   # the worker that built it closes the gaps, with what it knows
+      isolated: true
+      prompt: Close every gap the validation found (the open ACs in the queue), test-first as before (a gap recorded with a check was seen red already; the `red` tool with no AC shows which). Prove each that has a check with the `prove` tool; the rest the validation judges again.
+      then:
+        - { to: validate, when: { check: flow proven --checked } }
+
+# The main tree holds the user's project with the user's changes; every step agent works in a
+# workspace of its own, one per run. This recipe needs no VCS: a copy of the tree, and the files
+# changed in it brought back at the end (refused whole when one of them changed in the project
+# too). A project with a VCS replaces it with its own second working tree (flow-config skill).
+workspace:
+  '.':
+    # Tried in order until one copies the tree: a copy-on-write clone where the disk has one.
+    clone:
+      - mkdir -p "$(dirname {dir})" && cp -Rc {from} {dir}
+      - mkdir -p "$(dirname {dir})" && cp -R --reflink=auto {from} {dir}
+      - mkdir -p "$(dirname {dir})" && cp -R {from} {dir}
+    # Run for each file brought back: it gets the mode it has in the workspace.
+    mode: test ! -x {from} || chmod +x {to}
+    # The project's folder of workspaces goes with its last one.
+    remove: rm -rf {dir} {dir}.base {dir}.base.json; rmdir "$(dirname {dir})" 2>/dev/null || true
+    proof: built in — the copy is a tree of its own; only what changed in it is brought back
+
+# Which tool input holds what. Add an MCP tool here and every guard covers it.
+tools:
+  edit: { Edit: file_path, Write: file_path, MultiEdit: file_path, NotebookEdit: notebook_path }
+  shell: { Bash: command }
+  # The input that sends a shell call to the background, where the tool has one.
+  background: { Bash: run_in_background }
+  # Tools that keep a task list: the input holding the list (absent: the input is the one
+  # entry), the field or fields of an entry holding its text, the field holding its status,
+  # and the status that claims it done. A tool that changes one entry names it by `id` (and
+  # removes it with the status `gone`); one that adds an entry has its id read from the tool's
+  # answer by `made`. From these the list is known, and a flow does not end over an open entry.
+  todo:
+    TodoWrite: { list: todos, text: content, status: status, done: completed }
+    TaskCreate: { text: [subject, description], made: '#(\S+) created' }
+    TaskUpdate: { id: taskId, text: [subject, description], status: status, done: completed, gone: deleted }
+
+# A repo is the nearest directory holding a `marker`. `dirty` runs there through `sh -c`:
+# what it prints is what is not checkpointed, nothing printed means checkpointed, and a
+# non-zero exit means unknown (never read as clean).
+vcs:
+  jj:
+    marker: .jj
+    dirty: jj log --no-graph -r @ -T 'if(empty, "", if(description, "", "undescribed change " ++ change_id.shortest(8)))'
+    hint: describe the change (`jj describe -m …`)
+  git:
+    marker: .git
+    dirty: git status --porcelain
+    hint: commit it
+  svn:
+    marker: .svn
+    dirty: svn status -q
+    hint: commit it (`svn commit`)
+
+# How a command line is read. Every regex is matched against one branch of the command:
+# its words joined by single spaces, quotes dropped, assignments and `wrappers` removed,
+# the command reduced to its basename.
+shell:
+  wrappers: [builtin, command, env, exec, time]
+  # A branch whose exit code cannot depend on the work.
+  trivial:
+    - '^(:|cd|date|echo|exit|printf|pwd|sleep|true)( |$)'
+    - '^(test|\[)( [^-$` ][^$` ]*)*$'
+    - '^ls( (-\S*|\.|\./))*$'
+    - '^cat( (-\S*|/dev/null))*$'
+  # A branch that runs another command line: group 1 is judged in its place.
+  unwrap:
+    - '^eval (.*)$'
+    - '^(?:bash|dash|sh|zsh)(?: -\S+)* -c (.*)$'
+  # A branch that only reads. A check made of nothing else inspects, it does not exercise.
+  inspect:
+    - '^(\[|cat|find|grep|head|ls|rg|stat|tail|test|ugrep|wc)( |$)'
+    # Reading version-control history: what was done once, not what the work does now.
+    - '^(git|jj|hg|svn)( -\S+( \S+)?)* (annotate|blame|diff|log|show|status)( |$)'
+  # Paths that belong to no one: a check reading one it never wrote reads another run.
+  temp:
+    - '^(/private)?/tmp/'
+    - '^\$\{?TMPDIR\}?/'
+  # A check ending in a branch that matches `match` must print something matching `summary`,
+  # and nothing matching `empty`: a run whose filter matched no tests ran nothing.
+  runners:
+    test:
+      match: '(^| )(jest|playwright|pytest|vitest)( |$)|(^| )(bun|cargo|deno|go|npm|pnpm|vp|yarn) test( |$)'
+      summary: '\bTest Files\b|\bRan \d+ tests?\b|\bNo test files? found\b|^\s*\d+ (?:pass|fail|passed|failed)\b|\btest result:|^(?:ok|FAIL|PASS)\b'
+      empty: '\bNo test files? found\b|\bNo tests? found\b|^\s*0 pass(ed)?\b|\bRan 0 tests?\b|\bno tests ran\b|\brunning 0 tests\b'
+
+guards:
+  # Refused shell branches. `in`: only where the branch runs inside a directory tree holding
+  # that entry (`cd x &&` and `-C x` are followed). `{1}` in a reason is the regex group.
+  bash:
+    detach:
+      match: '^(disown|nohup|setsid)( |$)'
+      reason: '`{1}` detaches a process from the session'
+    load:
+      match: '^(stress|stress-ng|yes)( |$)'
+      reason: '`{1}` loads the machine'
+    git-under-jj:
+      match: '^git( -[Cc] \S+| -\S+)* (am|checkout|cherry-pick|commit|merge|pull|rebase|reset|revert|stash|switch)( |$)'
+      in: .jj
+      reason: 'raw `git {2}` inside a jj repo moves HEAD under jj; use jj'
+  # Refusal for a trailing `&`. Remove to allow it.
+  background: '`&` detaches a job; run it through the shell tool in the background instead'
+  # Refusal for proving an AC whose check no one saw fail: such a check may pass without the
+  # work. `{n}` is the AC's queue line. Remove to prove without it.
+  red: 'no one saw its check fail, so it may pass without the work. Before the change: the `red` tool with AC {n}. If the change is made already, show the check failing without it (a revert the check applies itself), or, where it guards what already held, say so: the `red` tool with AC {n} and `never`: why'
+  # A `never` reason of the `red` tool that says the check did fail (`match`, case-insensitive) is refused:
+  # `never` is for a check that cannot fail first. Remove to take any reason.
+  seen:
+    match: '\b(seen|saw|watched|was|went|been)\b.{0,20}\b(fail|failed|failing|red)\b'
+    reason: 'that reason says the check failed: then show that run, not a reason. Revert the change inside the check, or reopen the AC and call the `red` tool with AC {n} before the fix'
+  # An AC that claims a quality (`claims`) and names nothing that would show it (`shows`) is no
+  # AC yet: nobody can prove it and nobody can show it false. `{claim}` is the word it matched.
+  # Both are case-insensitive; a project in another language sets its own. Remove to take any AC.
+  vague:
+    claims: '\b(works?|working|properly|correctly|as expected|better|cleaner|nicer|improved?|robust|looks? (good|right|fine)|user[- ]friendly|intuitive|seamless(ly)?)\b'
+    shows: '\b(tests?|specs?|runs?|build|exits?|output|prints?|shows?|returns?|measur\w*|counts?|logs?|files?|lines?|commands?|reads?|confirms?|screen|page|board|refus\w*|errors?|pass(es)?|fails?|renders?|displays?|says?|lists?|names?)\b'
+    reason: 'it claims a quality ("{claim}") and names nothing that would show it. Reword it to what is seen, run, read or measured when it holds, so that a tester can show it false. If the request does not say, choose the measure that best serves it and name it; ask (the `ask` tool) only when that choice is the user''s alone'
+  # An open queue item `- [ ] <later> <the entry's text>` records work that only happens after the
+  # run ends (landing, committing) or another job of the session: the entry does not hold `end`,
+  # and once the run ends the item is named as owed. Remove to hold `end` on every open entry.
+  later: 'LATER:'
+  # Why a step is not left while it has no `instructions` file: the agent that works a step first
+  # studies how this project does it and writes that down. `{step}` `{path}`. Remove to leave
+  # steps on their prompts alone.
+  instructions: 'step "{step}" has no `instructions` file. Study how this project does this step (flow-config skill, "Studying a step"), write what the next agent must not relearn to {path}, and name it as the step''s `instructions` in .claude/flow.yaml'
+  # Refusal for a step agent that calls the `answer` tool: an answer is the user's word, never an
+  # agent's guess recorded as it. `{by}` is the agent. Remove to let agents answer.
+  answer: 'only the user answers a question, and {by} is a step agent. Say in your report what you would answer and why; the user records it with the `answer` tool'
+  # Said when the `ask` or `found` tool meets what is already open (the same words, case and
+  # spacing aside): nothing is recorded twice. `{text}` `{at}`. Remove to record repeats.
+  again: '"{text}" is already open as {at}; nothing new was recorded'
+  # Why a step is not left while the user's latest answer asks something back: it waits on a reply.
+  follow: 'the user''s answer to Q{id} in this session asks something back ("{answer}"): put your reply into a question with the `ask` tool; the step goes on once the user answers it'
+  # A step's `max` counts only the entries after a pass that found nothing new (no item the queue
+  # did not hold before); a pass that finds something is progress. Null: every entry counts.
+  dry: 'step "{step}" was entered {max} time(s) after passes that found nothing new, its `max`: going round again finds nothing either'
+  # Refused edits. `glob` is project-relative, or absolute when it starts with / or ~/.
+  # `exists`: only when that path exists; {dir} {stem} {name} are the edited file's.
+  edit:
+    js-twin:
+      glob: '**/*.{js,cjs,mjs}'
+      exists: '{dir}/{stem}.ts'
+      reason: '{name} has a TypeScript twin, {stem}.ts. Edit that; if the .js is a stray build output, delete it, because it shadows the .ts.'
+  # File names (regexes) that are captured output when found at a repo root.
+  stray:
+    - '^\d+$'
+    - '\.log$'
+    - '^nohup\.out$'
+  # The work tree is told by its files (path, size, time of change), with no VCS needed: a check
+  # that passed is not run again until a file changes. These names are not the work, at any depth.
+  tree:
+    ignore: [node_modules, .git, .jj, .claude, dist, build, coverage, .nuxt, .output, .cache, .turbo, target, __pycache__, .venv, .DS_Store]
+    # Paths under an ignored name that are the project's all the same: a workspace
+    # brings what its agents changed there back when it lands, with the work. Remove to land none.
+    carry: [.claude/flow.yaml, .claude/flow/steps]
+
+agents:
+  # How a step's agent runs unless its step says otherwise (`model`, `effort` on the step): what
+  # the engine's agents take as their model, and the effort each of its requests is sent with.
+  model: opus
+  effort: low
+  # After a step agent's turn the flow moves by itself: the first exit that holds is taken and
+  # the next step's agent starts, with the request and the report before it. Each move is one
+  # line of the command's output. It stops at `end`, where no exit holds, at a spent `max` and
+  # at a step with `ask`. A step's own `auto: false` keeps its transition for the main session.
+  auto: true
+  # Told to every step agent: the flow config is its to keep fitting the project.
+  repair: >-
+    When the flow config no longer fits the project (a refactor changed how a step is done), repair
+    .claude/flow.yaml and the step instructions yourself, remove what nothing uses any more (a step
+    no exit reaches, instructions no step names), and say what you changed in one line of your report. A reachable step the user wrote
+    stays: name it in that line instead.
+
+# Said to the session as its context fills, with a prompt of the person's or with what a run tells it.
+context:
+  # The learn pass: said with a level that asks for it (`reflect: true`).
+  reflect: Before this context is lost, name what the next session would have to rediscover (a trap, a ruling, a recipe) and save each where it will be read (a rule file, the flow config, memory). Nothing new is a fine answer.
+  # Said once when the context passes `at` (a share of the window), and again after it was cut.
+  advise:
+    half:
+      at: 0.5
+      say: Context is half full. Finish the current item, write what is settled to its file, and prefer handing the rest to a fresh session over carrying it.
+    full:
+      at: 0.8
+      say: Context is nearly full; compaction is close. Checkpoint now and write what is left where a fresh session will read it.
+      reflect: true
+
+questions: .claude/questions.md
+
+# Standing answers, in the user's words. The `ask` tool shows them before parking anything: the agent
+# goes on by the one that settles its question, and the user gets only the questions none settles.
+# answers:
+#   - Your goal is to provide the best UI/UX/DX/AX ever possible.
+
+# Long commands run in the background, so none holds whoever runs it. Nothing is listed as long:
+# every foreground shell command is timed while it runs, and one whose last runs took `fore`
+# seconds or more (the median of five; else the same command with other arguments) is refused in
+# the foreground with `say`. A command never measured runs where it was sent.
+slot:
+  fore: 5
+  say: '`{key}` took {seconds}s before, and a command that long holds you: the same call with run_in_background. You are told when it ends: do not poll, sleep or read its output meanwhile; go on with what does not need its result, or end your turn.'

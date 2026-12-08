@@ -1,0 +1,674 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "flow config",
+  "description": "Config of the flow plugin. Layers, later wins: the plugin's defaults.yaml, ~/.claude/flow.yaml, <project>/.claude/flow.yaml. Maps merge key by key, lists and scalars are replaced, `name: null` removes an entry.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projects": {
+      "description": "Projects under this folder, as paths from it. Each holds its own .claude/flow.yaml and works the same when opened by itself. With this set, the `start` tool names the one a run is in as `in` (`.`: the folder itself); the run then goes by that project's config, and this file adds nothing to it.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "flows": {
+      "description": "Named flows. A flow is a map of steps and always has a `start` step.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "start"
+        ],
+        "additionalProperties": {
+          "$ref": "#/definitions/step"
+        }
+      }
+    },
+    "workspace": {
+      "description": "How the project is worked in parallel: the recipe of the workspace a run's isolated steps work in. One workspace per run, a copy of the project root, so every path in it is the project's path under another root.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        ".": {
+          "$ref": "#/definitions/recipe"
+        }
+      }
+    },
+    "tools": {
+      "description": "Which tool input holds what: tool name to input field.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edit": {
+          "description": "Tools that write a file, and the input holding its path.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "shell": {
+          "description": "Tools that run a command line, and the input holding it.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "todo": {
+          "description": "Tools that keep a task list. Open items of the work queue are asked into it, and an entry claimed done whose text holds an AC is refused until that AC is proven.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "list": {
+                "description": "Input field holding the list of entries. Absent: the input itself is the one entry.",
+                "type": "string"
+              },
+              "text": {
+                "description": "Field, or fields, of an entry holding its text.",
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              },
+              "status": {
+                "description": "Field of an entry holding its status.",
+                "type": "string"
+              },
+              "done": {
+                "description": "The status that claims the entry done.",
+                "type": "string"
+              },
+              "id": {
+                "description": "Input field naming the entry the call changes. Absent on a tool without `list`: the call adds an entry.",
+                "type": "string"
+              },
+              "made": {
+                "description": "Regular expression whose first group is the new entry's id in the tool's answer.",
+                "type": "string"
+              },
+              "gone": {
+                "description": "The status that removes the entry.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "background": {
+          "description": "Tools that run a command line, and the input that sends the call to the background.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "vcs": {
+      "description": "Version control systems, by name. A repo is the nearest directory holding a `marker`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "marker",
+          "dirty"
+        ],
+        "properties": {
+          "marker": {
+            "description": "Entry whose presence makes a directory a repo of this kind.",
+            "type": "string"
+          },
+          "dirty": {
+            "description": "Command run in the repo through `sh -c`. Its output is what is not checkpointed; none means checkpointed; a non-zero exit means unknown.",
+            "type": "string"
+          },
+          "hint": {
+            "description": "How to checkpoint, said when a stop is refused.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "shell": {
+      "description": "How a command line is read. Regexes match one branch: its words joined by spaces, quotes dropped, assignments and wrappers removed, the command reduced to its basename.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "wrappers": {
+          "description": "Words that only choose how the next word runs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trivial": {
+          "description": "Branches whose exit code cannot depend on the work.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          }
+        },
+        "unwrap": {
+          "description": "Branches that run another command line; group 1 is judged in their place.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          }
+        },
+        "inspect": {
+          "description": "Branches that only read.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          }
+        },
+        "temp": {
+          "description": "Paths that belong to no one.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          }
+        },
+        "runners": {
+          "description": "A check ending in a branch matching `match` must print something matching `summary`, and nothing matching `empty` (a run that matched no tests).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "match",
+              "summary"
+            ],
+            "properties": {
+              "match": {
+                "type": "string",
+                "format": "regex"
+              },
+              "summary": {
+                "type": "string",
+                "format": "regex"
+              },
+              "empty": {
+                "type": "string",
+                "format": "regex"
+              }
+            }
+          }
+        }
+      }
+    },
+    "guards": {
+      "$ref": "#/definitions/guards"
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "description": "Model of a step's agent, unless its step sets its own.",
+          "type": "string"
+        },
+        "effort": {
+          "description": "The effort each request of a step's agent is sent with, unless its step sets its own.",
+          "type": "string"
+        },
+        "auto": {
+          "description": "Whether a flow moves on by itself after a step agent's turn, without the main session requesting each transition.",
+          "type": "boolean"
+        },
+        "repair": {
+          "description": "Told to every step agent: how it keeps the flow config fitting the project. Remove to say nothing.",
+          "type": "string"
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reflect": {
+          "description": "The learn pass text.",
+          "type": "string"
+        },
+        "advise": {
+          "description": "Messages said once when the context passes a share of the window.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "at",
+              "say"
+            ],
+            "properties": {
+              "at": {
+                "description": "Share of the window, 0 to 1.",
+                "type": "number",
+                "minimum": 0
+              },
+              "say": {
+                "type": "string"
+              },
+              "reflect": {
+                "description": "Add the learn pass.",
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "questions": {
+      "description": "File that holds parked questions.",
+      "type": "string"
+    },
+    "answers": {
+      "description": "The user's standing answers, in their own words (e.g. \"Your goal is the best UI/UX/DX/AX possible\"). the `ask` tool shows them first: the agent goes on by the one that settles its question, and parks the question for the user only when none does.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "slot": {
+      "description": "Long commands run in the background. Every foreground shell command is timed; one that took long before is refused in the foreground.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fore": {
+          "description": "A command whose last runs took this many seconds or more is refused in the foreground.",
+          "type": "number",
+          "minimum": 0
+        },
+        "say": {
+          "description": "The refusal; `{key}` is the command, `{seconds}` what it took before.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fore",
+        "say"
+      ]
+    }
+  },
+  "definitions": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "description": "What the step is for.",
+          "type": "string"
+        },
+        "instructions": {
+          "description": "File with how this project does the step; written by the step study.",
+          "type": "string"
+        },
+        "read": {
+          "description": "Files the step's agent reads before it works (the project's rules, a skill). No exit of the step holds until a call of its agent named each.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "then": {
+          "description": "The step's exits, judged in the order written: `step` may take only the first whose `when` holds. `end` is built in. Absent on a transient step: its caller names what follows.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/next"
+          }
+        },
+        "max": {
+          "description": "Entries into the step per run; one more parks a question.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "deny": {
+          "description": "Tools refused to the step's agent: regexes over the tool name.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          }
+        },
+        "isolated": {
+          "description": "Run the step in its own workspace of the checkpoint.",
+          "type": "boolean"
+        },
+        "agent": {
+          "description": "Another step whose agent works this step too, with what it learnt there.",
+          "type": "string"
+        },
+        "model": {
+          "description": "Model of the step's agent.",
+          "type": "string"
+        },
+        "effort": {
+          "description": "The effort each request of the step's agent is sent with.",
+          "type": "string"
+        },
+        "write": {
+          "description": "Globs of the only work files the step's agent may write (a validator's tests and probes). Paths are taken from the tree's root; a pattern without a leading `/` matches at any depth of a workspace outside it. Unset: any file.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ask": {
+          "description": "Enter only after the user says yes.",
+          "type": "boolean"
+        },
+        "auto": {
+          "description": "Whether the flow leaves this step by itself after its agent's turn: the first exit that holds is taken and the next step's agent starts. Default: agents.auto.",
+          "type": "boolean"
+        }
+      }
+    },
+    "next": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "to"
+          ],
+          "properties": {
+            "to": {
+              "description": "The step this exit leads to.",
+              "type": "string"
+            },
+            "when": {
+              "description": "When the exit applies: `true` (the default), one condition, or a list that must all hold.",
+              "oneOf": [
+                {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                {
+                  "$ref": "#/definitions/cond"
+                },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/definitions/cond"
+                  }
+                }
+              ]
+            },
+            "then": {
+              "description": "What follows `to` when it is a transient step.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/definitions/next"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "cond": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "Regex of a shell command the step's agent ran successfully after its last edit.",
+          "type": "string",
+          "format": "regex"
+        },
+        "call": {
+          "description": "Regex over `<tool name> <input JSON>` of a successful tool call by the step's agent after its last edit.",
+          "type": "string",
+          "format": "regex"
+        },
+        "check": {
+          "description": "Command run in the project through `sh -c` when the exit is judged; must exit 0. `flow proven` checks the work queue.",
+          "type": "string"
+        }
+      }
+    },
+    "recipe": {
+      "description": "How the project is worked in parallel. With `create` or `clone` it is usable; with `reason` it was studied and cannot be; with `disabled` the person switched it off; otherwise it is studied on first need.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disabled": {
+          "type": "boolean"
+        },
+        "instructions": {
+          "description": "A file, from the project root, that the agent of an isolated step is told to read first: what holds inside a workspace (what never to touch, ports, data stores).",
+          "type": "string"
+        },
+        "create": {
+          "description": "Command run in the repo; placeholders {dir} {name}.",
+          "type": "string"
+        },
+        "clone": {
+          "description": "Commands that copy the tree at {from} to {dir}, tried in order until one succeeds. With it the flow keeps the workspace itself: it brings back the files changed there when the run ends.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "description": "Command run for each file brought back from a `clone` workspace; placeholders {from} {to}.",
+          "type": "string"
+        },
+        "setup": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "finish": {
+          "description": "Commands run in the repo when the flow's run ends, before `remove`: they bring the workspace's work back. Placeholders {dir} {name}. One that fails keeps the workspace.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove": {
+          "description": "Command; placeholders {dir} {name}.",
+          "type": "string"
+        },
+        "proof": {
+          "description": "A note on how the recipe was worked out and what showed that it holds.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it cannot be isolated, and what was tried.",
+          "type": "string"
+        }
+      }
+    },
+    "guards": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bash": {
+          "description": "Refused shell branches, by name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "match",
+              "reason"
+            ],
+            "properties": {
+              "match": {
+                "type": "string",
+                "format": "regex"
+              },
+              "in": {
+                "description": "Only where the branch runs inside a directory tree holding this entry.",
+                "type": "string"
+              },
+              "reason": {
+                "description": "`{1}`\u2026 are the regex groups.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "background": {
+          "description": "Refusal for a trailing `&`.",
+          "type": "string"
+        },
+        "edit": {
+          "description": "Refused edits, by name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "glob",
+              "reason"
+            ],
+            "properties": {
+              "glob": {
+                "description": "Project-relative, or absolute when it starts with / or ~/.",
+                "type": "string"
+              },
+              "exists": {
+                "description": "Only when this path exists; {dir} {stem} {name} are the edited file's.",
+                "type": "string"
+              },
+              "reason": {
+                "description": "{file} {dir} {stem} {name} are the edited file's.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "vague": {
+          "description": "An AC matching `claims` and not `shows` is refused with `reason` ({claim} is the matched word).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "claims",
+            "shows",
+            "reason"
+          ],
+          "properties": {
+            "claims": {
+              "type": "string",
+              "format": "regex"
+            },
+            "shows": {
+              "type": "string",
+              "format": "regex"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        "later": {
+          "description": "Prefix of an open queue item recording work done only after the run ends, or another job of the session: a task list entry it names does not hold `end`, and the item is named as owed once the run ends. Remove to hold `end` on every open entry.",
+          "type": "string"
+        },
+        "instructions": {
+          "description": "Why a step is not left while it has no `instructions` file; {step} {path}.",
+          "type": "string"
+        },
+        "answer": {
+          "description": "Refusal for a step agent that calls `answer`; {by} is the agent. Remove to let agents answer.",
+          "type": "string"
+        },
+        "follow": {
+          "description": "Said when a step would be left while the user's latest recorded answer ends in a question; {id} {answer}. Remove to let such steps go.",
+          "type": "string"
+        },
+        "seen": {
+          "description": "Refuses a `never` reason of `red` matching `match` (case-insensitive): it says the check failed, so the run is to be shown; {n}. Remove to take any reason.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "match",
+            "reason"
+          ],
+          "properties": {
+            "match": {
+              "type": "string",
+              "format": "regex"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        "dry": {
+          "description": "Said when a step is refused for its `max`, counted only over entries after passes that found nothing new; {step} {max}. Remove to count every entry.",
+          "type": "string"
+        },
+        "again": {
+          "description": "Said when `ask` or `found` meets what is already open; {text} {at}. Remove to record repeats.",
+          "type": "string"
+        },
+        "stray": {
+          "description": "File names that are captured output when found at a repo root.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          }
+        },
+        "red": {
+          "description": "Refusal for proving an AC whose check no one saw fail (`red`); `{n}` is its queue line. Remove to prove without it.",
+          "type": "string"
+        },
+        "tree": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "check": {
+              "description": "Command `prove` runs after an AC's own check (typecheck, lint).",
+              "type": "string"
+            },
+            "carry": {
+              "description": "Paths from the tree's root, under an ignored name, that a workspace lands with the work: the flow config, recipes, step instructions. Remove to land none.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignore": {
+              "description": "Entry names that are not the work, at any depth: dependencies, build output, VCS and bookkeeping directories. The rest is the tree whose state decides whether a passed check still holds.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

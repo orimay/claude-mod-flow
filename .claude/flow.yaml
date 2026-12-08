@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=../schema/flow.schema.json
+# Layered on defaults.yaml and ~/.claude/flow.yaml: maps merge, lists replace, `name: null` removes.
+flows:
+  fulfill:
+    start: { instructions: .claude/flow/steps/start.md }
+    validate: { instructions: .claude/flow/steps/validate.md }
+    retry: { instructions: .claude/flow/steps/retry.md }

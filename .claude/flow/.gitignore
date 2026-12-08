@@ -1,0 +1,5 @@
+# State of the flow plugin: this machine's sessions. The step instructions are the project's.
+*
+!.gitignore
+!steps/
+!steps/**
