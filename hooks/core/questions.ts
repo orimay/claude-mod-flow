@@ -71,6 +71,16 @@ export function answerTo(text: string, id: number, said: string): { text: string
   return { text: formatQuestions(questions), say }
 }
 
+/** Write the person's answer under question `id` as they would by hand: it is said to the session
+ * the next time anyone looks. Nothing for a number the file does not hold open, or a blank answer. */
+export function written(text: string, id: number, said: string): string | undefined {
+  const questions = parseQuestions(text)
+  const q = questions.find(x => x.id === id && x.state === 'open')
+  if (q === undefined || oneLine(said) === '') return undefined
+  q.answer = oneLine(said)
+  return formatQuestions(questions)
+}
+
 /** Answers written into the file by hand, not yet acted on: each is said once. */
 export function handAnswers(text: string): { text: string; said: string[]; settled: Question[] } {
   const questions = parseQuestions(text)

@@ -30,6 +30,12 @@ test('the pane shows the steps of the run, the one it stands on and who works it
     return { value: text }
   })
   on('fs.exists', () => ({ value: false }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  const context: (readonly string[] | undefined)[] = []
+  on('prompt.submit', (_, e) => (context.push(e.context), { text: e.text }))
   on('store.get', (_, e) => ({ value: store.get(e.key), version: store.has(e.key) ? 1 : 0 }))
   on('store.set', (_, e) => {
     store.set(e.key, e.value)
@@ -90,6 +96,15 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   await held.press({ key: 'pause' })
   expect((await held.find({ type: 'Text', text: /^f/ }))?.text).toBe('f')
   await held.unmount()
+  // A question is answered where it is shown; the session hears the answer with the next prompt, once.
+  const asked = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await asked.input({ key: 'answer-1', text: ' minus\n' })
+  expect((await asked.find({ type: 'Text', text: /which sign/ }))?.text).toBe(undefined)
+  await asked.unmount()
+  expect(files.get('/work/.claude/questions.md')).toContain('A: minus')
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'on', wait: false, origin: { kind: 'composer' } })
+  expect(context.map(c => (c ?? []).filter(n => n.includes('Q1')))).toEqual([['Q1 (which sign?) is answered: minus. Act on it; if work went on meanwhile, reconcile it.'], []])
   await $.tool.call({ tool: 'mcp__flow__step', id: 'ship' })
   await $.tool.call({ tool: 'mcp__flow__step', id: 'end' })
   expect(opened).toEqual(['flow', 'flow', 'flow', 'flow', 'flow'])

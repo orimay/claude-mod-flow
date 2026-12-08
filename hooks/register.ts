@@ -8,7 +8,7 @@ import { STEPS_DIR, unfit } from './core/fit'
 import { unreplied, unwritten } from './core/held'
 import type { Board } from '../types'
 import { boardOf, glance } from './core/board'
-import { ACT, answerTo, handAnswers, openLines, openOf, park } from './core/questions'
+import { ACT, answerTo, handAnswers, openLines, openOf, park, written } from './core/questions'
 import { block, findItem, parseQueue, unblock } from './core/queue'
 import { claimRefusal, found, judge, prove, proven, red, redStates, unproven, type Bench, type Passed, type Receipt, type Red } from './core/prove'
 import { claimed, laterItems, noted, type Entry, type TodoShape } from './core/todo'
@@ -332,6 +332,17 @@ async function free($: Engine, said: string, q: { id: number; session?: string; 
   return said.replace(ACT, lines.join(' '))
 }
 
+/** The answers written into the questions file by hand or on the board, not yet acted on: each
+ * is said once, and what waited on it in a queue is back in work. */
+async function handSaid($: Engine): Promise<string[]> {
+  const held = await asked($)
+  const byHand = handAnswers(held.text)
+  if (byHand.said.length > 0) await $.fs.write(held.path, byHand.text)
+  const said: string[] = []
+  for (const [i, line] of byHand.said.entries()) said.push(await free($, line, byHand.settled[i]))
+  return said
+}
+
 const guard = (config: Config, id: string) => (config.guards as Record<string, unknown> | undefined)?.[id] as string | undefined
 
 /** The name an agent of the run works under. */
@@ -441,6 +452,17 @@ const SAID_MAX = 2000
 
 export const register: Register = (on, options) => {
   pane(on, options)
+  // A question is answered where it is shown: the answer is written as by hand, and said to the
+  // session with the person's next prompt.
+  on('ui.input', { plugin: 'flow' }, async ($, e, next) => {
+    const id = /^answer-(\d+)$/.exec(e.element)?.[1]
+    if (e.kind !== 'submit' || id === undefined) return next(e)
+    const held = await asked($)
+    const text = written(held.text, Number(id), e.value)
+    if (text !== undefined) await $.fs.write(held.path, text)
+    await redraw($).catch(() => undefined)
+    return next(e)
+  })
   // The board's own button: the person stops a run, or lets it go on, without asking the model.
   on('ui.press', { plugin: 'flow', element: 'pause' }, async ($, e, next) => {
     const held = await (await ports($)).load()
@@ -472,7 +494,7 @@ export const register: Register = (on, options) => {
     await redraw($).catch(() => undefined)
     if (e.isMeta || e.command !== undefined) return next(e)
     const found = await strays((await configOf($)).config, await placeOf($), dir => $.fs.list(dir).catch(() => []))
-    const notes = [found === strayTold ? undefined : found, await advice($)].filter(n => n !== undefined)
+    const notes = [found === strayTold ? undefined : found, await advice($), ...(await handSaid($).catch(() => []))].filter(n => n !== undefined)
     strayTold = found
     return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
   })
@@ -518,11 +540,8 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'mcp__flow__status' }, async $ => {
     const said = [await status(await ports($))]
     // An answer written into the file by hand is acted on the first time anyone looks.
-    const held = await asked($)
-    const byHand = handAnswers(held.text)
-    if (byHand.said.length > 0) await $.fs.write(held.path, byHand.text)
-    for (const [i, line] of byHand.said.entries()) said.push(await free($, line, byHand.settled[i]))
-    const open = openLines(byHand.text, await $.session.id())
+    said.push(...(await handSaid($)))
+    const open = openLines((await asked($)).text, await $.session.id())
     if (open.length > 0) said.push(`Open questions:\n${open.map(line => `- ${line}`).join('\n')}`)
     const fit = await fitOf($)
     if (fit !== undefined) said.push(fit)

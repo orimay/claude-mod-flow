@@ -29,7 +29,7 @@ claude plugin install flow --marketplace orimay/claude-mod-flow
 The model drives a run with `start`, `step`, `status`, `agent`, `pause` and `resume`. Ask for the work; the session starts the fitting flow and hands each step to its agent.
 
 - Three skills tell the model how: `fulfill` (carrying a request through a flow), `flow-config` (reading, extending and repairing the config), `ask-later` (parking a question).
-- The board shows the work without asking: the run's steps, the one it stands on and who works it; the questions parked for you; the queue, each item with where it stands. It opens beside the chat when a run starts, and when a session starts with work left.
+- The board shows the work without asking: the run's steps, the one it stands on and who works it; the questions parked for you; the queue, each item with where it stands. It opens beside the chat when a run starts, and when a session starts with work left. Its button pauses a run or lets it go on, and a question is answered in the field under it: the session hears the answer with your next message.
 - A line above the prompt says the same in short (`flow <name> › <step> · ACs 3/7 · 1 question`) while anything is open; its `Board` button opens the board.
 - `/flow-mod` opens the board too, and lists the flows the merged config holds.
 - The status line shows `flow <name> › <step>` while a run goes.

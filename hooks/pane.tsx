@@ -12,10 +12,10 @@ const shown = atom({ plugin: 'flow', key: 'board' } as const, { run: null, items
 
 /** The work beside the chat: the run's steps in the order written, the one it stands on and who
  * works it; the queue, each item with where it stands; the questions parked for the person.
- * The press of `pause` is answered in `register.ts`, which holds the run. */
+ * The press of `pause` and an answer typed under a question are acted on in `register.ts`. */
 export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Text } = $.ui.resolve(e)
     const { run, items, questions } = await read($, shown)
 
     return (
@@ -36,7 +36,10 @@ export const register: Register = on => {
         )}
         {questions.length > 0 && <Text bold>Questions for you</Text>}
         {questions.map(q => (
-          <Text>{`Q${q.id} ${q.text}`}</Text>
+          <Box flexDirection="column">
+            <Text>{`Q${q.id} ${q.text}`}</Text>
+            <Input key={`answer-${q.id}`} placeholder="Your answer" submitLabel="answer" onSubmit={() => undefined} />
+          </Box>
         ))}
         {items.length > 0 && <Text bold>Queue</Text>}
         {items.map(item => (
