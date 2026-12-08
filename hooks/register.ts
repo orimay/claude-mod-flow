@@ -6,7 +6,8 @@ import { bashReason, editReason, strays } from './core/guards'
 import { advise, type Advice } from './core/context'
 import { STEPS_DIR, unfit } from './core/fit'
 import { unreplied, unwritten } from './core/held'
-import type { Run } from '../types'
+import type { Board } from '../types'
+import { boardOf, glance } from './core/board'
 import { ACT, answerTo, handAnswers, openLines, openOf, park } from './core/questions'
 import { block, findItem, parseQueue, unblock } from './core/queue'
 import { claimRefusal, found, judge, prove, proven, red, redStates, unproven, type Bench, type Passed, type Receipt, type Red } from './core/prove'
@@ -16,16 +17,16 @@ import { keyOf, record, slotReason, type Slot, type Timings } from './core/slot'
 import { effectiveFlow, emptyState } from './core/steps'
 import { dirtyRepos, type VcsKind } from './core/vcs'
 import { mirror } from './mirror'
-import { PANE, register as pane } from './pane'
+import { PANE, TITLE, register as pane } from './pane'
 import { afterTurn, enlist, hand, housed, idle, noteCall, pause, start, status, step, told, type Ports, type Saved, type Said } from './core/run'
 import { bring, house, treeState, wsDir } from './workspace'
 
 type Engine = EngineInterface
 
-/** The run as the session's surfaces draw it; the pane reads the same value. Each module names
- * it itself: the engine lists what a module reads and writes from its own source. Change the tag
- * when `Run` changes: it declines what an earlier version stored, which outlives a reload. */
-const shown = atom({ plugin: 'flow', key: 'run' } as const, null as Run | null, { shape: 'run-1' })
+/** The work as the session's surfaces draw it; the pane and the band read the same value. Each
+ * module names it itself: the engine lists what a module reads and writes from its own source.
+ * Change the tag when `Board` changes: it declines what an earlier version stored, which outlives a reload. */
+const shown = atom({ plugin: 'flow', key: 'board' } as const, { run: null, items: [], questions: [] } as Board, { shape: 'board-1' })
 
 /** The tools the model drives a run with. Their schemas sit in the prompt from the start: a flow
  * the model has to search for is a flow it does not start. */
@@ -189,7 +190,7 @@ async function ports($: Engine): Promise<Ports> {
     save: async saved => {
       const isSet = ((await $.store.set(key, saved, { ifVersion: version })) as { isSet: boolean } | undefined)?.isSet ?? true
       // Where the run stands stays on screen: nobody has to ask.
-      if (isSet) await update($, shown, () => mirror(saved))
+      if (isSet) await redraw($, saved)
       if (isSet) $.ui.status(saved.state.done === true || saved.state.flow === undefined ? undefined : `flow ${saved.state.flow} › ${saved.state.step}${saved.state.paused === undefined ? '' : ' (paused)'}`)
       return isSet
     },
@@ -303,6 +304,15 @@ async function asked($: Engine) {
   const shown = typeof config.questions === 'string' ? config.questions : '.claude/questions.md'
   const path = absolute(place, shown)
   return { config, shown, path, text: (await $.fs.read(path).catch(() => '')) ?? '' }
+}
+
+/** Draws the board anew from the run, the queue and the questions as they stand. */
+async function redraw($: Engine, saved?: Saved) {
+  const run = saved ?? ((await $.store.get(await runKey($), { isVersioned: true })).value as Saved | undefined)
+  const queue = (await $.fs.read(await queueOf($, await $.session.id())).catch(() => '')) ?? ''
+  const board = boardOf(run === undefined ? null : mirror(run), queue, (await asked($)).text)
+  await update($, shown, () => board)
+  return board
 }
 
 const queueOf = async ($: Engine, session: string) => `${(await placeOf($)).home}/.claude/work-queue/${session}.md`
@@ -431,17 +441,35 @@ const SAID_MAX = 2000
 
 export const register: Register = (on, options) => {
   pane(on, options)
+  // The board's own button: the person stops a run, or lets it go on, without asking the model.
+  on('ui.press', { plugin: 'flow', element: 'pause' }, async ($, e, next) => {
+    const held = await (await ports($)).load()
+    await pause(await ports($), held?.state.paused === undefined, await $.clock.now())
+    return next(e)
+  })
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'flow-mod', description: 'Opens the pane of the run, and shows the flows the merged config holds and what is wrong with a layer.' })
     for (const tool of TOOLS) await $.tool.register({ ...tool, isDeferred: false })
-    return next(e)
+    const started = await next(e)
+    // Work left from before shows itself: a run short of its end, items open, a question waiting.
+    const board = await redraw($).catch(() => undefined)
+    if (board !== undefined && glance(board) !== undefined) void $.ui.open({ id: PANE, title: TITLE })
+    return started
+  })
+
+  // The board follows the queue and the questions as the mod's own tools change them.
+  on('tool.call', { tool: /^mcp__flow__/ }, async ($, e, next) => {
+    const done = await next(e)
+    await redraw($).catch(() => undefined)
+    return done
   })
 
   // Output a run left at a repo root is named to the session with a prompt of the person's, once
   // while the list stands. Not a system prompt section: a plugin above may pass `prompt.compose` by.
   let strayTold: string | undefined
   on('prompt.submit', async ($, e, next) => {
+    await redraw($).catch(() => undefined)
     if (e.isMeta || e.command !== undefined) return next(e)
     const found = await strays((await configOf($)).config, await placeOf($), dir => $.fs.list(dir).catch(() => []))
     const notes = [found === strayTold ? undefined : found, await advice($)].filter(n => n !== undefined)
@@ -458,7 +486,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'flow-mod' }, async $ => {
     const { config, errors } = await configOf($)
     const flows = Object.entries(config.flows ?? {}).map(([name, flow]) => `${name}: ${Object.keys(flow).join(' → ')}`)
-    void $.ui.open({ id: PANE, title: 'Flow' })
+    void $.ui.open({ id: PANE, title: TITLE })
     return { text: [`flows: ${flows.join('; ') || 'none'}`, ...errors].join('\n') }
   })
 
@@ -479,6 +507,8 @@ export const register: Register = (on, options) => {
     const said = await start(await ports($), 'flow' in e ? e.flow : '')
     if (!said.ok && projects.length > 0) await $.store.set(await inKey($), was ?? '.')
     const fit = await fitOf($)
+    // A run that starts shows itself: nobody has to know a command.
+    if (said.ok) void $.ui.open({ id: PANE, title: TITLE })
     return answer(fit === undefined ? said : { ...said, say: `${said.say}\n${fit}` })
   })
   on('tool.call', { tool: 'mcp__flow__step' }, async ($, e) => {
@@ -629,6 +659,7 @@ export const register: Register = (on, options) => {
   // agent gets what the last one said. Where it stays, the session is told why.
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    await redraw($).catch(() => undefined)
     if (e.isAborted) return done
     const run = await ports($)
     if (e.agentId === undefined) {

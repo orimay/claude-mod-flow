@@ -29,6 +29,7 @@ test('the flow tools are in the prompt from the start, and a run is kept per pro
   })
   const lines: unknown[] = []
   on('ui.status', (_, e) => (lines.push(e), { value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   let written = false
   on('fs.exists', (_, e) => ({ value: written && e.path === '/work/docs/start.md' }))
   on('process.run', (_, e) => {
@@ -78,6 +79,7 @@ test('a step is worked by its agent: the mod spawns it, keeps its calls, and mov
   const spawned: { name?: string; prompt: string }[] = []
   const sent: unknown[] = []
   const told: string[] = []
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -156,6 +158,7 @@ test('an agent that leaves its step undone is sent back once, and a session that
   const store = new Map<string, unknown>()
   const sent: string[] = []
   const told: string[] = []
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -208,6 +211,7 @@ const GUARDED =
 
 test('a guarded command line or edit is refused before it runs, run or no run, with the reason the config gives', async ($, on) => {
   const ran: string[] = []
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -273,6 +277,7 @@ test('a question is parked without stopping the work, put to the person once whe
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.spawn', () => ({ model: 'opus', result: { agentId: 'a1' } }) as never)
   on('prompt.submit', (_, e) => {
     told.push(e.text)
@@ -371,6 +376,7 @@ test('an AC is proven by its check, seen red first, on a checkpointed tree; the 
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.now', () => ({ value: at++ }))
   on('process.run', (_, e) => {
     const line = e.argv[2] ?? ''
@@ -467,6 +473,7 @@ test('a task-list entry is done when its AC is proven; an open one holds the end
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.now', () => ({ value: at++ }))
   on('process.run', (_, e) => ({ value: { exitCode: exits[e.argv[2] ?? ''] ?? 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('prompt.submit', (_, e) => {
@@ -563,6 +570,7 @@ test('an isolated step is worked in a workspace of the run: a copy outside the p
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   // What a shell does with the recipe's commands: this disk has no copy-on-write clone.
   on('process.run', (_, e) => {
     const line = e.argv[2] ?? ''
@@ -663,6 +671,7 @@ test('a flow config that no longer fits is named to the session with how to repa
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.spawn', (_, e) => (spawned.push(e.prompt), { model: 'opus', result: { agentId: 'a1' } }) as never)
   on('tool.call', () => ({ result: 'ok' }))
   const efforts: unknown[] = []
@@ -715,6 +724,7 @@ test('a command that took long in the foreground is sent to the background the n
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('tool.call', () => ({ result: 'ok' }))
   on('tool.run', () => ((now += 6000), { result: 'ok' }))
 
@@ -750,6 +760,7 @@ test('a root that lists `projects` starts a flow in one of them: the run is that
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.now', () => ({ value: 5 }))
   on('process.run', (_, e) => {
     checks.push(`${e.argv.join(' ')} in ${e.init?.cwd}`)

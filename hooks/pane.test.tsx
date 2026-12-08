@@ -9,6 +9,8 @@ const PANE = {
   props: { title: 'Flow', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
 } as const
 
+const BAND = { plugin: 'flow', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} } } as const
+
 test('the pane shows the steps of the run, the one it stands on and who works it; with no run it says so', async ($, on) => {
   const store = new Map<string, unknown>()
   on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
@@ -19,10 +21,13 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   on('session.cwd', () => ({ value: '/drifted' }))
   on('session.id', () => ({ value: 's1' }))
   on('env.get', () => ({ value: '/home/me' }))
+  const files = new Map<string, string>()
   on('fs.read', (_, e) => {
     if (e.path.endsWith('/schema/flow.schema.json')) return { value: '{"type":"object"}' }
     if (e.path.endsWith('/defaults.yaml')) return { value: DEFAULTS }
-    throw new Error('no such file')
+    const text = files.get(e.path)
+    if (text === undefined) throw new Error('no such file')
+    return { value: text }
   })
   on('fs.exists', () => ({ value: false }))
   on('store.get', (_, e) => ({ value: store.get(e.key), version: store.has(e.key) ? 1 : 0 }))
@@ -31,7 +36,11 @@ test('the pane shows the steps of the run, the one it stands on and who works it
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
   on('clock.now', () => ({ value: 1 }))
   on('agent.spawn', () => ({ model: 'opus', result: { agentId: 'a1' } }) as never)
 
@@ -39,8 +48,15 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   const empty = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await empty.find({ type: 'Text' }))?.text).toBe('No flow is running.')
   await empty.unmount()
+  // Nothing to show: the band draws no row, and nothing was opened unasked.
+  expect((await (await $.ui.mount({ ...BAND, surface: 'vscode' })).find({ type: 'Text', text: /flow/ }))?.text).toBe(undefined)
+  expect(opened).toEqual([])
 
+  files.set('/home/me/.claude/work-queue/s1.md', '- [x] AC: it adds :: make add\n- [ ] AC: it subtracts :: make sub\n- [ ] LATER: tidy\n')
+  files.set('/work/.claude/questions.md', '# Questions\n\n## Q1 [open] which sign?\nMeanwhile: the rest\n')
   await $.tool.call({ tool: 'mcp__flow__start', flow: 'f' })
+  // A run that starts shows itself: nobody has to know a command.
+  expect(opened).toEqual(['flow'])
   await $.tool.call({ tool: 'mcp__flow__agent', message: 'go' })
   await $.tool.call({ tool: 'mcp__flow__pause' })
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
@@ -49,13 +65,36 @@ test('the pane shows the steps of the run, the one it stands on and who works it
     expect((await ui.find({ type: 'Text', text: /start$/ }))?.text).toBe('▶ start')
     expect((await ui.find({ type: 'Text', text: /ship/ }))?.text).toBe('  ship')
     expect((await ui.find({ type: 'Text', text: /start-1/ }))?.text).toBe('start-1: working')
+    expect((await ui.find({ type: 'Text', text: /it adds/ }))?.text).toBe('✓ it adds')
+    expect((await ui.find({ type: 'Text', text: /it subtracts/ }))?.text).toBe('○ it subtracts')
+    expect((await ui.find({ type: 'Text', text: /which sign/ }))?.text).toBe('Q1 which sign?')
     await ui.unmount()
+    const band = await $.ui.mount({ ...BAND, surface })
+    expect((await band.find({ type: 'Text', text: /flow f/ }))?.text).toBe('flow f › start (paused) · start-1 working · ACs 1/2 · 1 open · 1 question ')
+    await band.press({ key: 'board' })
+    await band.unmount()
   }
 
+  // A queue changed by hand is on the board after the next tool of the mod.
+  files.set('/home/me/.claude/work-queue/s1.md', `${files.get('/home/me/.claude/work-queue/s1.md')}- [ ] AC: it divides :: make div\n`)
+  await $.tool.call({ tool: 'mcp__flow__status' })
+  const later = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await later.find({ type: 'Text', text: /it divides/ }))?.text).toBe('○ it divides')
+  await later.unmount()
+
   await $.tool.call({ tool: 'mcp__flow__resume' })
+  // The person stops and lets go a run from the board itself.
+  const held = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await held.press({ key: 'pause' })
+  expect((await held.find({ type: 'Text', text: /^f/ }))?.text).toBe('f (paused)')
+  await held.press({ key: 'pause' })
+  expect((await held.find({ type: 'Text', text: /^f/ }))?.text).toBe('f')
+  await held.unmount()
   await $.tool.call({ tool: 'mcp__flow__step', id: 'ship' })
   await $.tool.call({ tool: 'mcp__flow__step', id: 'end' })
+  expect(opened).toEqual(['flow', 'flow', 'flow', 'flow', 'flow'])
   const done = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await done.find({ type: 'Text' }))?.text).toBe('No flow is running.')
+  expect((await done.find({ type: 'Text', text: /it subtracts/ }))?.text).toBe('○ it subtracts')
   await done.unmount()
 })

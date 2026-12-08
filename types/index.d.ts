@@ -1,4 +1,4 @@
-/** The run as the pane draws it: where it stands among its steps, and who works it. */
+/** The run as the board draws it: where it stands among its steps, and who works it. */
 export type Run = {
   flow: string
   step: string
@@ -7,9 +7,16 @@ export type Run = {
   agents: { name: string; isBusy: boolean; turns: number }[]
 }
 
+/** What is drawn of the work: the run, the queue's items and the questions still open. */
+export type Board = {
+  run: Run | null
+  items: { text: string; state: 'open' | 'done' | 'waits'; isAc: boolean }[]
+  questions: { id: number; text: string }[]
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    flow: { run: Shaped<Run | null> }
+    flow: { board: Shaped<Board> }
   }
   /** The mod's own tools, so a hook on one reads its input typed. */
   interface McpToolInputs {

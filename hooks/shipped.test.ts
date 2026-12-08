@@ -60,6 +60,7 @@ test('the shipped `fulfill` carries a request from its start through a gap and i
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   const ran: string[] = []
   on('process.run', (_, e) => {
     const line = e.argv[2] ?? ''
@@ -179,6 +180,7 @@ test('every tool the shipped texts name is one the plugin registers, and every t
   on('fs.exists', () => ({ value: false }))
   on('store.get', () => ({ value: undefined, version: 0 }))
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
   expect(tools.length).toBeGreaterThan(0)
 
