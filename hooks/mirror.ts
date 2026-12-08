@@ -12,6 +12,10 @@ export function mirror(saved: Saved): Run | null {
     isPaused: state.paused !== undefined,
     agents: Object.entries(saved.agents ?? {})
       .filter(([, agent]) => agent.run === state.run)
-      .map(([name, agent]) => ({ name, isBusy: agent.busy === true, turns: agent.turns ?? 0 })),
+      .map(([name, agent]) => {
+        const call = agent.calls.at(-1)
+        const last = (call?.line ?? call?.name)?.replace(/\s+/g, ' ').slice(0, 60)
+        return { name, isBusy: agent.busy === true, turns: agent.turns ?? 0, ...(last === undefined ? {} : { last }) }
+      }),
   }
 }

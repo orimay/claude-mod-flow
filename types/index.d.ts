@@ -4,7 +4,8 @@ export type Run = {
   step: string
   steps: string[]
   isPaused: boolean
-  agents: { name: string; isBusy: boolean; turns: number }[]
+  /** `last`: the command line or the tool of its latest call. */
+  agents: { name: string; isBusy: boolean; turns: number; last?: string }[]
 }
 
 /** What is drawn of the work: the run, the queue's items and the questions still open. */

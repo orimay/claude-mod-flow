@@ -29,7 +29,7 @@ export const register: Register = on => {
               <Text dimColor={id !== run.step}>{`${id === run.step ? '▶' : ' '} ${id}`}</Text>
             ))}
             {run.agents.map(agent => (
-              <Text dimColor={!agent.isBusy}>{`${agent.name}: ${agent.isBusy ? 'working' : `${agent.turns} turn(s)`}`}</Text>
+              <Text dimColor={!agent.isBusy}>{`${agent.name}: ${agent.isBusy ? 'working' : `${agent.turns} turn(s)`}${agent.last === undefined ? '' : ` · ${agent.last}`}`}</Text>
             ))}
             <Button key="pause" label={run.isPaused ? 'Resume' : 'Pause'} onPress={() => undefined} />
           </Box>

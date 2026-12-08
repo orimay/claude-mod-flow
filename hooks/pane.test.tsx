@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-const DEFAULTS = 'flows:\n  f:\n    start:\n      prompt: do the work\n      then: [ship]\n    ship:\n      prompt: ship it\n      then: [end]\n'
+const DEFAULTS = 'flows:\n  f:\n    start:\n      prompt: do the work\n      then: [ship]\n    ship:\n      prompt: ship it\n      then: [end]\ntools:\n  shell: { Bash: command }\n'
 
 const PANE = {
   plugin: 'flow',
@@ -48,6 +48,7 @@ test('the pane shows the steps of the run, the one it stands on and who works it
     return { value: { isPlaced: true } }
   })
   on('clock.now', () => ({ value: 1 }))
+  on('tool.call', () => ({ result: 'ok' }) as never)
   on('agent.spawn', () => ({ model: 'opus', result: { agentId: 'a1' } }) as never)
 
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
@@ -64,13 +65,14 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   // A run that starts shows itself: nobody has to know a command.
   expect(opened).toEqual(['flow'])
   await $.tool.call({ tool: 'mcp__flow__agent', message: 'go' })
+  await $.tool.call({ tool: 'Bash', command: 'make sub', agentId: 'a1' })
   await $.tool.call({ tool: 'mcp__flow__pause' })
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /^f/ }))?.text).toBe('f (paused)')
     expect((await ui.find({ type: 'Text', text: /start$/ }))?.text).toBe('▶ start')
     expect((await ui.find({ type: 'Text', text: /ship/ }))?.text).toBe('  ship')
-    expect((await ui.find({ type: 'Text', text: /start-1/ }))?.text).toBe('start-1: working')
+    expect((await ui.find({ type: 'Text', text: /start-1/ }))?.text).toBe('start-1: working · make sub')
     expect((await ui.find({ type: 'Text', text: /it adds/ }))?.text).toBe('✓ it adds')
     expect((await ui.find({ type: 'Text', text: /it subtracts/ }))?.text).toBe('○ it subtracts')
     expect((await ui.find({ type: 'Text', text: /which sign/ }))?.text).toBe('Q1 which sign?')
