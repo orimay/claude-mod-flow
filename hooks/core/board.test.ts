@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { boardOf, glance } from './board'
+import { boardOf, glance, folded } from './board'
 
 const RUN = { flow: 'f', step: 'start', steps: ['start', 'ship'], isPaused: false, agents: [{ name: 'start-1', isBusy: true, turns: 1 }] }
 const QUEUE = ['# Queue', '- [x] AC: it adds :: make add', '- [ ] AC: it subtracts :: make sub', '- [ ] AC: it asks', '  - [?] Q2: which sign?', '- [ ] LATER: tidy the readme', '- [x] wrote the plan'].join('\n')
@@ -27,4 +27,11 @@ test('the glance is one line: where the run stands, who works, how much is prove
 test('a board with nothing to do has no glance: no run, nothing open, nothing asked', () => {
   expect(glance(boardOf(null, '', ''))).toBe(undefined)
   expect(glance(boardOf(null, '- [x] AC: it adds :: make add\n- [x] done', '## Q1 [seen] old\nA: yes\n'))).toBe(undefined)
+})
+
+test('board: the queue shows what is left first, then the latest done, and counts the rest', () => {
+  const item = (text: string, state: 'done' | 'open' | 'waits') => ({ text, state, isAc: false })
+  const items = [item('a', 'done'), item('b', 'done'), item('c', 'open'), item('d', 'done'), item('e', 'done'), item('f', 'waits')]
+  expect(folded(items, 2)).toEqual({ rows: [item('c', 'open'), item('f', 'waits'), item('d', 'done'), item('e', 'done')], more: 2 })
+  expect(folded(items.slice(2, 4), 2)).toEqual({ rows: [item('c', 'open'), item('d', 'done')], more: 0 })
 })

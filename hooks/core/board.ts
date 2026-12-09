@@ -26,3 +26,10 @@ export function glance({ run, items, questions }: Board): string | undefined {
   ].filter(p => p !== undefined)
   return parts.length === 0 ? undefined : parts.join(' · ')
 }
+
+/** The queue as the pane lists it: what is left, then the latest `keep` done; `more` counts the
+ * done ones left out, so a long history does not bury the work. */
+export function folded(items: Board['items'], keep: number): { rows: Board['items']; more: number } {
+  const done = items.filter(i => i.state === 'done')
+  return { rows: [...items.filter(i => i.state !== 'done'), ...done.slice(-keep)], more: Math.max(0, done.length - keep) }
+}

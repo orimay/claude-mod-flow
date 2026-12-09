@@ -1,10 +1,12 @@
 import { atom, read } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Board } from '../types'
-import { glance } from './core/board'
+import { folded, glance } from './core/board'
 
 export const PANE = 'flow'
 export const TITLE = 'Flow'
+/** The done items the pane lists by name; the rest are counted. */
+const DONE_SHOWN = 3
 const MARK = { done: '✓', open: '○', waits: '?' } as const
 
 /** The value `register.ts` writes, under the same tag. */
@@ -17,6 +19,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const { run, items, questions } = await read($, shown)
+    const queue = folded(items, DONE_SHOWN)
 
     return (
       <Box flexDirection="column">
@@ -42,9 +45,10 @@ export const register: Register = on => {
           </Box>
         ))}
         {items.length > 0 && <Text bold>Queue</Text>}
-        {items.map(item => (
+        {queue.rows.map(item => (
           <Text dimColor={item.state === 'done'}>{`${MARK[item.state]} ${item.text}`}</Text>
         ))}
+        {queue.more > 0 && <Text dimColor>{`${MARK.done} ${queue.more} more done`}</Text>}
       </Box>
     )
   })
