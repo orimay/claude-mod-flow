@@ -33,7 +33,7 @@ A folder of several projects lists them in its own `.claude/flow.yaml`: `project
 | `vcs` | Kinds of repo: `marker`, a `dirty` command (prints what is not checkpointed), a `hint` |
 | `shell` | Regexes that classify commands: wrappers, no-ops, inspect-only, test runners and the summary each must print |
 | `guards` | `bash` and `edit` rules (pattern and reason), `stray` root files, `tree` (what is not the work, what is carried all the same), and the texts of the refusals: `red`, `seen`, `vague`, `instructions`, `answer`, `again`, `follow`, `dry`, `background`, `later` |
-| `agents` | `model` and `effort` of step agents, `auto` (the run moves by itself), `repair` (what every agent is told about keeping the config fit) |
+| `agents` | `model` and `effort` of step agents, `auto` (the run moves by itself), `repair` (what every agent is told about keeping the config fit), `rulings` (what every agent is told about findings and the person's rulings: dealt with at once) |
 | `context` | What the session is told as its context fills, and the learn pass |
 | `questions`, `answers` | Where parked questions live; the user's standing answers |
 | `slot` | When a shell command counts as long and goes to the background |

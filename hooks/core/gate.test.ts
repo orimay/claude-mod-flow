@@ -66,6 +66,30 @@ test('gate: a step\'s agent is refused the tools its step denies and the files o
   expect(await gateRefusal(made, AT, { agentId: 'someone', tool: 'Edit', file: 'src/a.ts' })).toBeUndefined()
 })
 
+test('gate: with no live run the session does not edit the work: a request goes through a flow', async () => {
+  const { made, held } = ports()
+  const entry = { say: 'no flow is running: `start` one for the request ({flows}){in}', in: ', `in`: {projects} or `.`' }
+  const config = async () => ({ ...CONFIG, entry })
+  const gated = { ...made, config }
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: 'src/a.ts' })).toBe('no flow is running: `start` one for the request (f)')
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: 'src/a.ts' }, ['app', 'lib'])).toBe('no flow is running: `start` one for the request (f), `in`: app, lib or `.`')
+  // The flow's own files, and files of no project, stay the session's to write.
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: '/work/.claude/flow.yaml' })).toBeUndefined()
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: '/work/.claude/flow/steps/start.md' })).toBeUndefined()
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: '~/.claude/notes.md' })).toBeUndefined()
+  expect(await gateRefusal(gated, AT, { tool: 'Write', file: '/private/tmp/scratch/x.md' })).toBeUndefined()
+  // An agent's call, a call with no file, and a config without `entry` are not held.
+  expect(await gateRefusal(gated, AT, { agentId: 'a1', tool: 'Edit', file: 'src/a.ts' })).toBeUndefined()
+  expect(await gateRefusal(gated, AT, { tool: 'Bash' })).toBeUndefined()
+  expect(await gateRefusal(made, AT, { tool: 'Edit', file: 'src/a.ts' })).toBeUndefined()
+  // A paused run lets the session edit; an ended one holds it again.
+  await start(gated, 'f')
+  held.saved = { ...held.saved!, state: { ...held.saved!.state, paused: 1 } }
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: 'src/a.ts' })).toBeUndefined()
+  held.saved = { ...held.saved!, state: { ...held.saved!.state, paused: undefined, done: true } }
+  expect(await gateRefusal(gated, AT, { tool: 'Edit', file: 'src/a.ts' })).toContain('no flow is running')
+})
+
 test('gate: the files of a workspace are work, though they lie under the person\'s `.claude`', () => {
   expect(isBookkeeping(AT, '/home/me/.claude/flow.yaml')).toBe(true)
   expect(isBookkeeping(AT, '/work/.claude/flow.yaml')).toBe(true)

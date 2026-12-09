@@ -7,6 +7,8 @@ export type Agent = {
   id: string
   run: number
   calls: Call[]
+  /** The message it was last given. */
+  asked?: string
   /** It has a message and has not ended the turn that answers it. */
   busy?: true
   /** Turns it ended in this run. */
@@ -26,6 +28,8 @@ export type Saved = {
   ws?: string
   /** What its moves found, where `guards.dry` counts only the dry ones against a `max`. */
   finds?: Finds
+  /** Why the step's agent could not be started; gone once one is. */
+  failed?: string
 }
 
 /** What a run needs from outside. The mod gives the engine's store, files and processes; a test
@@ -92,6 +96,11 @@ async function leave(ports: Ports, saved: Saved, next: FlowState): Promise<{ sav
   return { saved: rest, say: `\n${landed.say}` }
 }
 
+/** The work was brought back and the save of the run's end was overtaken: the run goes on, and no
+ * longer points at the workspace that is gone. */
+const unhoused = async (ports: Ports, before: Saved | undefined, after: Saved): Promise<void> =>
+  void (before?.ws !== undefined && after.ws === undefined && (await amend(ports, ({ ws: _, ...rest }) => rest)))
+
 const pausedSay = (state: FlowState) => `flow "${state.flow}" is paused at step "${state.step}": \`resume\` first`
 
 const OVERTAKEN: Said = { ok: false, say: 'the run moved meanwhile: read `status` and ask again' }
@@ -131,7 +140,7 @@ export async function step(ports: Ports, id: string, now: Now = async () => 0): 
   }
   const left = await leave(ports, saved ?? { state }, next.state)
   if ('held' in left) return { ok: false, say: left.held }
-  if (!(await ports.save({ ...left.saved, state: next.state, finds }))) return OVERTAKEN
+  if (!(await ports.save({ ...left.saved, state: next.state, finds }))) return (await unhoused(ports, saved, left.saved), OVERTAKEN)
   return { ok: true, say: `${entered(next.state, flow)}${left.say}` }
 }
 
@@ -176,15 +185,18 @@ async function amend(ports: Ports, change: (saved: Saved) => Saved | undefined):
 }
 
 /** Agent `name` (`<worker>-<n>`) works the run from now on, under the engine's `id`. */
-export const enlist = (ports: Ports, name: string, id: string): Promise<boolean> =>
-  amend(ports, saved => ({ ...saved, agents: { ...saved.agents, [name]: { id, run: saved.state.run ?? 0, calls: [], busy: true } } }))
+export const enlist = (ports: Ports, name: string, id: string, asked?: string): Promise<boolean> =>
+  amend(ports, ({ failed: _, ...saved }) => ({ ...saved, agents: { ...saved.agents, [name]: { id, run: saved.state.run ?? 0, calls: [], busy: true, ...(asked === undefined ? {} : { asked }) } } }))
+
+/** The step's agent could not be started, for `why`. */
+export const unstarted = (ports: Ports, why: string): Promise<boolean> => amend(ports, saved => ({ ...saved, failed: why }))
 
 /** The run's isolated steps work in `ws` from now on. */
 export const housed = (ports: Ports, ws: string): Promise<boolean> => amend(ports, saved => ({ ...saved, ws }))
 
 /** Agent `name` was given a message: it works until its turn ends. */
-export const told = (ports: Ports, name: string): Promise<boolean> =>
-  amend(ports, saved => (saved.agents?.[name] === undefined ? undefined : { ...saved, agents: { ...saved.agents, [name]: { ...saved.agents[name], busy: true } } }))
+export const told = (ports: Ports, name: string, asked?: string): Promise<boolean> =>
+  amend(ports, saved => (saved.agents?.[name] === undefined ? undefined : { ...saved, agents: { ...saved.agents, [name]: { ...saved.agents[name], busy: true, ...(asked === undefined ? {} : { asked }) } } }))
 
 /** A successful call of the agent with the engine's `id`: kept when it is one of the run's. */
 export const noteCall = (ports: Ports, id: string, call: Call): Promise<boolean> =>
@@ -254,7 +266,7 @@ export async function afterTurn(ports: Ports, id: string, now: Now = async () =>
   if (flow[to]?.ask === true) return stays({ from: name, held: `step "${to}" is entered only with the person's consent: ask them, then \`step ${to}\`` })
   const left = await leave(ports, saved, next.state)
   if ('held' in left) return stays({ from: name, held: left.held })
-  if (!(await rest(next.state, false, { ...left.saved, finds }))) return { from: name, held: OVERTAKEN.say }
+  if (!(await rest(next.state, false, { ...left.saved, finds }))) return (await unhoused(ports, saved, left.saved), { from: name, held: OVERTAKEN.say })
   return { from: name, to, done: next.state.done === true, say: `${entered(next.state, flow)}${left.say}` }
 }
 

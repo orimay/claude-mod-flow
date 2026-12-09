@@ -15,7 +15,7 @@ flows:
         First read what the project says about how it is worked (AGENTS.md, CLAUDE.md, the skills and
         recipes they name) and check what the request assumes against what is there: a premise that
         does not hold goes into your report, you do not build on it. Turn the request into ACs in the
-        session's queue, each one thing a user would see, with a check that can fail; where no command
+        session's queue, each one thing a user would see, with a check that can fail; a check runs from the root of the work, so write its paths relative, never the workspace's own path, which is gone once the work lands; where no command
         can tell, write the AC without one and the validation judges it. Work test-first: before the
         change, the `red` tool runs an AC's check and records that it fails; it must fail for the reason
         its AC names. Then make the change and prove each AC that has a check with the `prove` tool,
@@ -217,6 +217,9 @@ agents:
     .claude/flow.yaml and the step instructions yourself, remove what nothing uses any more (a step
     no exit reaches, instructions no step names), and say what you changed in one line of your report. A reachable step the user wrote
     stays: name it in that line instead.
+  # Told to every step agent with `repair`: nothing found is put off.
+  rulings: >-
+    A finding or a ruling is dealt with in the pass that met it, never left for later: later work is built on it. A ruling of the person on how the work is done (a skill to follow, a rule, a preference) is written at once where the next work reads it (the project's rules file, the step instructions, the flow config), before anything else is done; a gap you can close now, you close now. What would meet any project is not this project's alone: fix it at the widest layer you can write (the mod's own source and defaults where they are here, else ~/.claude/flow.yaml), so no other project and no other machine meets it.
 
 # Said to the session as its context fills, with a prompt of the person's or with what a run tells it.
 context:
@@ -238,6 +241,14 @@ questions: .claude/questions.md
 # goes on by the one that settles its question, and the user gets only the questions none settles.
 # answers:
 #   - Your goal is to provide the best UI/UX/DX/AX ever possible.
+
+# With no live run, the session does not edit the work: a request goes through a flow. Refused for
+# the session's edit of a file in the project; the flow's own files and files outside the project
+# (a scratchpad, notes) stay free, as does a paused run. `{flows}`: the flows there are; `{in}`:
+# `in`, said when the folder lists `projects` (`{projects}`). `entry: null` lets the session edit.
+entry:
+  say: 'no flow is running, and a request is worked through one: `start` the flow that fits it ({flows}){in}; its step agent does the work. `/flow-mod` lists the flows.'
+  in: ', with `in`: one of {projects}, or `.` for work that belongs to none'
 
 # Long commands run in the background, so none holds whoever runs it. Nothing is listed as long:
 # every foreground shell command is timed while it runs, and one whose last runs took `fore`

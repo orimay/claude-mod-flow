@@ -18,7 +18,7 @@ import { effectiveFlow, emptyState } from './core/steps'
 import { dirtyRepos, type VcsKind } from './core/vcs'
 import { mirror } from './mirror'
 import { PANE, TITLE, register as pane } from './pane'
-import { afterTurn, enlist, hand, housed, idle, noteCall, pause, start, status, step, told, type Ports, type Saved, type Said } from './core/run'
+import { afterTurn, enlist, hand, housed, idle, noteCall, pause, start, status, step, told, unstarted, type Ports, type Saved, type Said } from './core/run'
 import { bring, house, treeState, wsDir } from './workspace'
 
 type Engine = EngineInterface
@@ -26,7 +26,7 @@ type Engine = EngineInterface
 /** The work as the session's surfaces draw it; the pane and the band read the same value. Each
  * module names it itself: the engine lists what a module reads and writes from its own source.
  * Change the tag when `Board` changes: it declines what an earlier version stored, which outlives a reload. */
-const shown = atom({ plugin: 'flow', key: 'board' } as const, { run: null, items: [], questions: [] } as Board, { shape: 'board-1' })
+const shown = atom({ plugin: 'flow', key: 'board' } as const, { run: null, items: [], questions: [], isLoading: true } as Board, { shape: 'board-2' })
 
 /** The tools the model drives a run with. Their schemas sit in the prompt from the start: a flow
  * the model has to search for is a flow it does not start. */
@@ -177,7 +177,10 @@ const placeOf = async ($: Engine): Promise<Place> => ({ root: await rootOf($), h
 const runKey = async ($: Engine) => `run:${await rootOf($)}:${await $.session.id()}`
 
 /** Where the run's work is: its workspace once it has one, else the project. */
-const workOf = async ($: Engine) => (((await $.store.get(await runKey($), { isVersioned: true })).value as Saved | undefined)?.ws ?? (await rootOf($)))
+/** The run's workspace while it is still there: one that is gone (removed by hand, or by a landing whose save was
+ * overtaken) is no place to work, and the run falls back to the project until a step opens a new one. */
+const standing = async ($: Engine, ws: string | undefined) => (ws !== undefined && (await $.fs.list(ws).catch(() => [])).length > 0 ? ws : undefined)
+const workOf = async ($: Engine) => (await standing($, ((await $.store.get(await runKey($), { isVersioned: true })).value as Saved | undefined)?.ws)) ?? (await rootOf($))
 
 async function ports($: Engine): Promise<Ports> {
   const key = await runKey($)
@@ -193,7 +196,6 @@ async function ports($: Engine): Promise<Ports> {
       const isSet = ((await $.store.set(key, saved, { ifVersion: version })) as { isSet: boolean } | undefined)?.isSet ?? true
       // Where the run stands stays on screen: nobody has to ask.
       if (isSet) await redraw($, saved)
-      if (isSet) $.ui.status(saved.state.done === true || saved.state.flow === undefined ? undefined : `flow ${saved.state.flow} › ${saved.state.step}${saved.state.paused === undefined ? '' : ' (paused)'}`)
       return isSet
     },
     config: async () => (await configOf($)).config,
@@ -220,6 +222,8 @@ async function ports($: Engine): Promise<Ports> {
     },
     items: async () => parseQueue((await $.fs.read(await queueOf($, await $.session.id())).catch(() => '')) ?? '').map(i => i.text),
     ending: async ws => {
+      // A workspace that is gone has nothing to bring: the run ends on the work where it was done.
+      if ((await standing($, ws)) === undefined) return { ok: true, say: `the run's workspace ${ws} is gone, so nothing was brought back from it: the work is where it was done` }
       const queue = parseQueue((await $.fs.read(await queueOf($, await $.session.id())).catch(() => '')) ?? '')
       return bring($, await placeOf($), (await configOf($)).config, ws, queue.flatMap(i => (i.mark === 'x' && i.ac !== undefined && i.ac.cmd !== '' ? [i.ac.cmd] : [])))
     },
@@ -312,7 +316,8 @@ async function asked($: Engine) {
 async function redraw($: Engine, saved?: Saved) {
   const run = saved ?? ((await $.store.get(await runKey($), { isVersioned: true })).value as Saved | undefined)
   const queue = (await $.fs.read(await queueOf($, await $.session.id())).catch(() => '')) ?? ''
-  const board = boardOf(run === undefined ? null : mirror(run), queue, (await asked($)).text)
+  const { errors } = await configOf($)
+  const board = boardOf(run === undefined ? null : mirror(run), queue, (await asked($)).text, errors.join('; ') || undefined)
   await update($, shown, () => board)
   return board
 }
@@ -420,20 +425,24 @@ async function give($: Engine, run: Ports, message: string): Promise<Said> {
   if (to === undefined) return NO_RUN
   if ('paused' in to) return { ok: false, say: to.paused }
   if (to.id !== undefined && (await $.session.send({ to: { agentId: to.id }, text: message })).isDelivered) {
-    await told(run, to.name)
+    await told(run, to.name, message)
     return { ok: true, say: `${to.name} has the message` }
   }
   // An isolated step works in the run's workspace: the project's tree stays the person's.
   const saved = await run.load()
   const place = await placeOf($)
-  const home = !to.isolated ? { note: '' } : await house($, place, await run.config(), saved?.ws ?? wsDir(place, await $.session.id(), saved?.state.run ?? 0))
+  const home = !to.isolated ? { note: '' } : await house($, place, await run.config(), (await standing($, saved?.ws)) ?? wsDir(place, await $.session.id(), saved?.state.run ?? 0))
   if ('failed' in home) return { ok: false, say: home.failed }
   if (home.dir !== undefined && saved?.ws !== home.dir) await housed(run, home.dir)
   // The config is every step agent's to keep fitting the project: a refactor changes how a step is done.
-  const repair = ((await run.config()).agents as { repair?: string } | undefined)?.repair
-  const made = await $.agent.spawn({ prompt: `${to.brief}${home.note}${repair === undefined ? '' : `\n${repair}`}\n\n${message}`, name: to.name, description: `flow: ${to.name}`, ...(to.model === undefined ? {} : { model: to.model }), ...(home.dir === undefined ? {} : { cwd: home.dir }) })
-  if (made.agentId === undefined) return { ok: false, say: `${to.name} was not started: ${made.deny ?? 'the engine gave it no id'}` }
-  await enlist(run, to.name, made.agentId)
+  const { repair, rulings } = ((await run.config()).agents ?? {}) as { repair?: string; rulings?: string }
+  const made = await $.agent.spawn({ prompt: `${to.brief}${home.note}${[repair, rulings].map(told => (told === undefined ? '' : `\n${told}`)).join('')}\n\n${message}`, name: to.name, description: `flow: ${to.name}`, ...(to.model === undefined ? {} : { model: to.model }), ...(home.dir === undefined ? {} : { cwd: home.dir }) })
+  if (made.agentId === undefined) {
+    const say = `${to.name} was not started: ${made.deny ?? 'the engine gave it no id'}`
+    await unstarted(run, say)
+    return { ok: false, say }
+  }
+  await enlist(run, to.name, made.agentId, message)
   if (to.effort !== undefined) efforts.set(made.agentId, to.effort)
   return { ok: true, say: `${to.name} started in the background${to.auto ? '; the run moves by itself after its turn' : ''}` }
 }
@@ -453,6 +462,8 @@ const STEP_UNDONE = (held: string) =>
 const SAID_MAX = 2000
 
 export const register: Register = (on, options) => {
+  /** Agents whose background command runs: a turn they end meanwhile is no report. */
+  const waiting = new Set<string>()
   pane(on, options)
   // A question is answered where it is shown: the answer is written as by hand, and said to the
   // session with the person's next prompt.
@@ -474,6 +485,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'flow-mod', description: 'Opens the pane of the run, and shows the flows the merged config holds and what is wrong with a layer.' })
+    await $.command.register({ name: 'flow-board', description: 'Opens the board of the run beside the chat.' })
     for (const tool of TOOLS) await $.tool.register({ ...tool, isDeferred: false })
     const started = await next(e)
     // Work left from before shows itself: a run short of its end, items open, a question waiting.
@@ -505,6 +517,11 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     const effort = e.agentId === undefined ? undefined : efforts.get(e.agentId)
     return yield* next(effort === undefined ? e : { ...e, effort: effort as NonNullable<typeof e.effort> })
+  })
+
+  on('command.run', { command: 'flow-board' }, async $ => {
+    void $.ui.open({ id: PANE, title: TITLE })
+    return { text: 'The board is open; the run goes on when it is closed.' }
   })
 
   on('command.run', { command: 'flow-mod' }, async $ => {
@@ -631,7 +648,7 @@ export const register: Register = (on, options) => {
     const project = await placeOf($)
     const held = await run.load()
     const heldFlow = effectiveFlow(config, held?.state ?? emptyState(), held?.snapshot)
-    const housedIn = e.agentId !== undefined && heldFlow !== undefined && stepOf(held, heldFlow, e.agentId)?.step?.isolated === true ? held?.ws : undefined
+    const housedIn = e.agentId !== undefined && heldFlow !== undefined && stepOf(held, heldFlow, e.agentId)?.step?.isolated === true ? await standing($, held?.ws) : undefined
     const place = housedIn === undefined ? project : { ...project, root: housedIn }
     if (housedIn !== undefined && typeof file === 'string') {
       const abs = absolute(place, file)
@@ -642,7 +659,7 @@ export const register: Register = (on, options) => {
     const exists = (path: string) => $.fs.exists(path).catch(() => false)
     const guarded = typeof line === 'string' ? await bashReason(line, place.root, config, place, exists) : typeof file === 'string' ? await editReason(file, config, place, exists) : undefined
     if (guarded !== undefined) return { deny: guarded }
-    const refusal = await gateRefusal(run, place, { tool, ...(e.agentId === undefined ? {} : { agentId: e.agentId }), ...(typeof file === 'string' ? { file } : {}) })
+    const refusal = await gateRefusal(run, place, { tool, ...(e.agentId === undefined ? {} : { agentId: e.agentId }), ...(typeof file === 'string' ? { file } : {}) }, await projectsOf($))
     if (refusal !== undefined) return { deny: refusal }
     // The list shows the work; the queue proves it. Whoever claims an entry done is held to that.
     const shapes = tools.todo ?? {}
@@ -658,6 +675,8 @@ export const register: Register = (on, options) => {
     if (slow !== undefined) return { deny: slow }
     const done = await next(e)
     if (done.deny !== undefined || done.isError === true) return done
+    // An agent that sent a command to the background works on until it is woken by its end.
+    if (e.agentId !== undefined && input[tools.background?.[tool] ?? ''] === true) waiting.add(e.agentId)
     const saved = await run.load()
     if (e.agentId === undefined && Object.hasOwn(shapes, tool)) await $.store.set(await listKey($), noted(await listOf($), shapes, { name: tool, input, ...(typeof done.result === 'string' ? { out: done.result } : {}) }))
     // An edit of the work dates every proof before it, whoever made it.
@@ -686,6 +705,7 @@ export const register: Register = (on, options) => {
   const stands = async (run: Ports) => JSON.stringify((await run.load())?.state)
   on('turn.start', async (_, e, next) => {
     if (e.agentId === undefined) busy = true
+    else waiting.delete(e.agentId)
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {
@@ -702,6 +722,8 @@ export const register: Register = (on, options) => {
       if (put !== undefined) await heard($, [put, await advice($)].filter(n => n !== undefined).join('\n'))
       return done
     }
+    // Its turn ended on a background command of its own: it is still working, nothing is judged yet.
+    if (waiting.has(e.agentId)) return done
     const moved = await afterTurn(run, e.agentId, () => $.clock.now())
     if (moved === undefined) return done
     const said = `From ${moved.from}:\n${e.answer}`

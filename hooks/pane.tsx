@@ -1,69 +1,87 @@
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Board } from '../types'
-import { folded, glance } from './core/board'
+import { folded, inWork, summary } from './core/board'
+import { AcProgress } from './ui/AcProgress'
+import { Band } from './ui/Band'
+import { EmptyState } from './ui/EmptyState'
+import { Header } from './ui/Header'
+import { Notice } from './ui/Notice'
+import { QuestionCard } from './ui/QuestionCard'
+import { QueueGroup } from './ui/QueueGroup'
+import { QueueItem } from './ui/QueueItem'
+import { Stepper } from './ui/Stepper'
+import { isShown, SPACE } from './ui/tokens'
 
 export const PANE = 'flow'
 export const TITLE = 'Flow'
 /** The done items the pane lists by name; the rest are counted. */
 const DONE_SHOWN = 3
-const MARK = { done: '✓', open: '○', waits: '?' } as const
 
-/** The value `register.ts` writes, under the same tag. */
-const shown = atom({ plugin: 'flow', key: 'board' } as const, { run: null, items: [], questions: [] } as Board, { shape: 'board-1' })
+/** The value `register.ts` writes, under the same tag; loading until it first does. */
+const shown = atom({ plugin: 'flow', key: 'board' } as const, { run: null, items: [], questions: [], isLoading: true } as Board, { shape: 'board-2' })
+/** The board's pieces the person flipped from their default (shown or hidden), by key. */
+const toggled = atom({ plugin: 'flow', key: 'toggled' } as const, [] as string[])
 
-/** The work beside the chat: the run's steps in the order written, the one it stands on and who
- * works it; the queue, each item with where it stands; the questions parked for the person.
+/** The work beside the chat, composed of its pieces: the run (header, steps with their agents),
+ * the ACs, the questions, then the queue: open, waiting on the person, done.
  * The press of `pause` and an answer typed under a question are acted on in `register.ts`. */
 export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Input, Text } = $.ui.resolve(e)
-    const { run, items, questions } = await read($, shown)
-    const queue = folded(items, DONE_SHOWN)
+    const ui = $.ui.resolve(e)
+    const { Box } = ui
+    const board = await read($, shown)
+    const flipped = new Set(await read($, toggled))
+    const onToggle = (key: string) => void update($, toggled, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
+    const { run, items, questions } = board
+    const flows = () => void $.command.run({ command: 'flow-mod' }).catch(() => undefined)
+    const open = items.filter(i => i.state === 'open')
+    const waits = items.filter(i => i.state === 'waits')
+    const done = folded(items.filter(i => i.state === 'done'), flipped.has('more-DONE') ? Infinity : DONE_SHOWN)
+    const acs = items.filter(i => i.isAc)
+    const workers = inWork(items, run?.agents ?? [])
+    const item = (i: Board['items'][number], lines: number) => (
+      <QueueItem ui={ui} item={i} lines={lines} isOpen={isShown(flipped, `item-${i.line}`, false)} onToggle={onToggle} worker={workers.get(i.line)} />
+    )
+    // Before an agent names the item it proves, the step's agents work all the open ones.
+    const crew = (run?.agents ?? []).filter(a => a.step === run?.step).map(a => a.name)
+    const note = workers.size === 0 && crew.length > 0 ? `all worked by ${crew.join(', ')}` : undefined
+    const group = (title: string, count: number, rows: ReturnType<typeof item>[], isDefault = true, extra: { note?: string; more?: number } = {}) => (
+      <QueueGroup ui={ui} title={title} count={count} isOpen={isShown(flipped, `group-${title}`, isDefault)} onToggle={onToggle} {...extra}>{rows}</QueueGroup>
+    )
 
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" rowGap={SPACE.group} overflow="hidden">
         {run === null ? (
-          <Text dimColor>No flow is running.</Text>
+          <EmptyState ui={ui} kind={board.isLoading === true ? 'loading' : board.error !== undefined ? 'error' : 'none'} error={board.error} onAction={flows} />
         ) : (
-          <Box flexDirection="column">
-            <Text bold>{`${run.flow}${run.isPaused ? ' (paused)' : ''}`}</Text>
-            {run.steps.map(id => (
-              <Text dimColor={id !== run.step}>{`${id === run.step ? '▶' : ' '} ${id}`}</Text>
-            ))}
-            {run.agents.map(agent => (
-              <Text dimColor={!agent.isBusy}>{`${agent.name}: ${agent.isBusy ? 'working' : `${agent.turns} turn(s)`}${agent.last === undefined ? '' : ` · ${agent.last}`}`}</Text>
-            ))}
-            <Button key="pause" label={run.isPaused ? 'Resume' : 'Pause'} onPress={() => undefined} />
+          <Box flexDirection="column" rowGap={SPACE.row}>
+            <Header ui={ui} run={run} onCollapse={() => void $.ui.close({ id: PANE }).catch(() => undefined)} />
+            {run.failed !== undefined && <Notice ui={ui} text={run.failed} />}
+            {board.error !== undefined && <Notice ui={ui} text={board.error} />}
+            <Stepper ui={ui} run={run} toggled={flipped} onToggle={onToggle} />
           </Box>
         )}
-        {questions.length > 0 && <Text bold>Questions for you</Text>}
-        {questions.map(q => (
-          <Box flexDirection="column">
-            <Text>{`Q${q.id} ${q.text}`}</Text>
-            <Input key={`answer-${q.id}`} placeholder="Your answer" submitLabel="answer" onSubmit={() => undefined} />
+        {acs.length > 0 && <AcProgress ui={ui} done={acs.filter(i => i.state === 'done').length} total={acs.length} />}
+        {questions.length > 0 && (
+          <Box flexDirection="column" rowGap={SPACE.row}>
+            {questions.map(q => <QuestionCard ui={ui} question={q} />)}
           </Box>
-        ))}
-        {items.length > 0 && <Text bold>Queue</Text>}
-        {queue.rows.map(item => (
-          <Text dimColor={item.state === 'done'}>{`${MARK[item.state]} ${item.text}`}</Text>
-        ))}
-        {queue.more > 0 && <Text dimColor>{`${MARK.done} ${queue.more} more done`}</Text>}
+        )}
+        {open.length > 0 && group('OPEN', open.length, open.map(i => item(i, 2)), true, note === undefined ? {} : { note })}
+        {waits.length > 0 && group('WAITING ON YOU', waits.length, waits.map(i => item(i, 2)))}
+        {done.rows.length > 0 && group('DONE', done.rows.length + done.more, done.rows.map(i => item(i, 1)), open.length + waits.length > 0, { more: done.more })}
       </Box>
     )
   })
 
-  // The same board in one line above the prompt, while there is anything on it.
+  // The board collapsed to one line above the prompt, while there is anything on it and the pane
+  // is closed; its control expands it. Open or not is the engine's own record.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const line = e.props.hasSurvey ? undefined : glance(await read($, shown))
-    if (line === undefined) return next(e)
-    const { Box, Button, Text } = $.ui.resolve(e)
-
-    return (
-      <Box>
-        <Text dimColor>{`${line} `}</Text>
-        <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: TITLE })} />
-      </Box>
-    )
+    const said = e.props.hasSurvey ? undefined : summary(await read($, shown))
+    if (said === undefined) return next(e)
+    // Expanded, the board is the pane alone: its header holds the control that collapses it.
+    if ((await $.ui.panes().catch(() => [])).some(p => p.id === PANE)) return next(e)
+    return <Band ui={$.ui.resolve(e)} summary={said} isBoardOpen={false} onToggle={() => void $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)} />
   })
 }

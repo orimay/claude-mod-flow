@@ -48,13 +48,16 @@ export type Advance = { state: FlowState } | { error: string; spent?: boolean }
 
 /** What the run's moves found: the queue's items as the last move saw them, and for each step
  * how many of the moves into it came after a pass that added one. */
-export type Finds = { seen: string[]; fresh: Record<string, number> }
+export type Finds = { seen: string[]; fresh: Record<string, number>; at?: Record<string, string[]> }
 
 /** The finds with a move into `to` counted, the queue holding `items` now. */
 export function tally(was: Finds | undefined, items: string[], to: string): Finds {
   const seen = was?.seen ?? []
-  const isNew = items.some(t => !seen.includes(t))
-  return { seen: [...new Set([...seen, ...items])], fresh: isNew ? { ...was?.fresh, [to]: (was?.fresh[to] ?? 0) + 1 } : (was?.fresh ?? {}) }
+  // New since the move into this same step before: what a judging step found in its own pass was
+  // already seen by the move out of it, and is still what its next pass came back for.
+  const since = was?.at?.[to] ?? seen
+  const isNew = items.some(t => !since.includes(t))
+  return { seen: [...new Set([...seen, ...items])], fresh: isNew ? { ...was?.fresh, [to]: (was?.fresh[to] ?? 0) + 1 } : (was?.fresh ?? {}), at: { ...was?.at, [to]: items } }
 }
 
 /** Apply one move to a run. `fresh`: per step, the entries that do not count against its `max`. */

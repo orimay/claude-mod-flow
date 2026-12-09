@@ -234,6 +234,10 @@
         "repair": {
           "description": "Told to every step agent: how it keeps the flow config fitting the project. Remove to say nothing.",
           "type": "string"
+        },
+        "rulings": {
+          "description": "Told to every step agent: a finding or a ruling of the person is dealt with at once and written where the next work reads it. Remove to say nothing.",
+          "type": "string"
         }
       }
     },
@@ -282,6 +286,21 @@
       "type": "array",
       "items": {
         "type": "string"
+      }
+    },
+    "entry": {
+      "description": "With no live run, the session's edit of a project file (not the flow's own files, not a file outside the project) is refused: a request goes through a flow. `null` lets the session edit without one.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "say": {
+          "description": "The refusal; `{flows}` are the flows there are, `{in}` is `in` when the folder lists projects.",
+          "type": "string"
+        },
+        "in": {
+          "description": "Put for `{in}` when the folder lists `projects`; `{projects}` is that list.",
+          "type": "string"
+        }
       }
     },
     "slot": {

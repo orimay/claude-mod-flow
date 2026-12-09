@@ -214,6 +214,17 @@ test('run: a run with a workspace ends only once its work is brought back, and w
   expect(asked).toEqual(['/ws/1', '/ws/1'])
 })
 
+test('run: a run overtaken right after its work was brought back no longer points at the workspace that is gone', async () => {
+  const { made, held } = ports({ flows: { f: { start: { prompt: 'do', isolated: true, then: ['end'] } } } })
+  await start(made, 'f')
+  await housed(made, '/ws/1')
+  made.ending = async () => ({ ok: true, say: 'brought back 1 file(s):\n- a.txt' })
+  held.lost = 1
+  expect((await step(made, 'end')).ok).toBe(false)
+  expect(held.saved?.state.done).toBeUndefined()
+  expect(held.saved?.ws).toBeUndefined()
+})
+
 test('run: a pass that found something new does not spend the `max` of the step it leads to', async () => {
   const { made, held } = ports({ ...CONFIG, guards: { dry: 'step "{step}": {max} dry pass(es)' } }, true)
   let items = ['a']
@@ -223,7 +234,7 @@ test('run: a pass that found something new does not spend the `max` of the step 
   await step(made, 'start', async () => 5)
   items = ['a', 'b']
   expect(await step(made, 'retry', async () => 5)).toMatchObject({ ok: true })
-  expect(held.saved?.finds).toEqual({ seen: ['a', 'b'], fresh: { retry: 2 } })
+  expect(held.saved?.finds).toMatchObject({ seen: ['a', 'b'], fresh: { retry: 2 } })
   await step(made, 'start', async () => 5)
   expect(await step(made, 'retry', async () => 5)).toMatchObject({ ok: true })
   await step(made, 'start', async () => 5)

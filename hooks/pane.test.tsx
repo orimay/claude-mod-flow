@@ -11,7 +11,7 @@ const PANE = {
 
 const BAND = { plugin: 'flow', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} } } as const
 
-test('the pane shows the steps of the run, the one it stands on and who works it; with no run it says so', async ($, on) => {
+test('the pane is a board composed of its pieces: header, steps with their agents, ACs, questions, the queue in folding groups; the band collapses it to a line', { timeoutMs: 20_000 }, async ($, on) => {
   const store = new Map<string, unknown>()
   on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -42,6 +42,8 @@ test('the pane shows the steps of the run, the one it stands on and who works it
     return { value: { isSet: true, version: 1 } }
   })
   on('ui.status', () => ({ value: undefined }))
+  let isBoardOpen = false
+  on('ui.panes', () => ({ value: isBoardOpen ? [{ id: 'flow', title: 'Flow', isShown: true, isFocused: false, isPlaced: true }] : [] }) as never)
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
@@ -51,34 +53,64 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   on('tool.call', () => ({ result: 'ok' }) as never)
   on('agent.spawn', () => ({ model: 'opus', result: { agentId: 'a1' } }) as never)
 
+  // Before the board is first written the pane is loading, not "no run".
+  const early = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await early.find({ type: 'Text', text: /^Loading/ }))?.text).toBe('Loading the board…')
+  expect(await early.find({ type: 'Text', text: 'No flow is running' })).toBe(undefined)
+  await early.unmount()
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
   const empty = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await empty.find({ type: 'Text' }))?.text).toBe('No flow is running.')
+  expect((await empty.find({ type: 'Text', text: 'No flow is running' }))?.text).toBe('No flow is running')
+  expect((await empty.find({ type: 'Text', text: /flow-board/ }))?.text).toContain('/flow-board')
+  expect((await empty.find({ type: 'Button', key: 'flows' }))?.text).toBe('Show flows')
   await empty.unmount()
   // Nothing to show: the band draws no row, and nothing was opened unasked.
   expect((await (await $.ui.mount({ ...BAND, surface: 'vscode' })).find({ type: 'Text', text: /flow/ }))?.text).toBe(undefined)
   expect(opened).toEqual([])
 
-  files.set('/home/me/.claude/work-queue/s1.md', '- [x] AC: it adds :: make add\n- [ ] AC: it subtracts :: make sub\n- [ ] LATER: tidy\n')
+  files.set('/home/me/.claude/work-queue/s1.md', '- [x] AC: it adds :: make add\n- [ ] AC: it subtracts :: make sub\n- [ ] LATER: tidy\n- [?] pick a name\n')
   files.set('/work/.claude/questions.md', '# Questions\n\n## Q1 [open] which sign?\nMeanwhile: the rest\n')
   await $.tool.call({ tool: 'mcp__flow__start', flow: 'f' })
   // A run that starts shows itself: nobody has to know a command.
   expect(opened).toEqual(['flow'])
   await $.tool.call({ tool: 'mcp__flow__agent', message: 'go' })
-  await $.tool.call({ tool: 'Bash', command: 'make sub', agentId: 'a1' })
+  await $.tool.call({ tool: 'Bash', command: 'cd /work && make sub', agentId: 'a1' })
   await $.tool.call({ tool: 'mcp__flow__pause' })
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^f/ }))?.text).toBe('f (paused)')
-    expect((await ui.find({ type: 'Text', text: /start$/ }))?.text).toBe('▶ start')
-    expect((await ui.find({ type: 'Text', text: /ship/ }))?.text).toBe('  ship')
-    expect((await ui.find({ type: 'Text', text: /start-1/ }))?.text).toBe('start-1: working · make sub')
-    expect((await ui.find({ type: 'Text', text: /it adds/ }))?.text).toBe('✓ it adds')
-    expect((await ui.find({ type: 'Text', text: /it subtracts/ }))?.text).toBe('○ it subtracts')
-    expect((await ui.find({ type: 'Text', text: /which sign/ }))?.text).toBe('Q1 which sign?')
+    const text = async (t: string | RegExp) => (await ui.find({ type: 'Text', text: t }))?.text
+    // Header: the flow, a status badge and the button that pauses or resumes it.
+    expect(await text(/^f$/)).toBe('f')
+    expect(await text(/paused$/)).toBe('‖ paused')
+    expect((await ui.find({ type: 'Button', key: 'pause' }))?.text).toBe('Resume')
+    // The steps, each with a mark of its place; the current one says what it does; its agent under it.
+    expect(await text(/^start$/)).toBe('start')
+    expect(await text(/^ship$/)).toBe('ship')
+    expect(await text('▸')).toBe('▸')
+    expect(await text('do the work')).toBe('do the work')
+    expect(await text(/^start-1$/)).toBe('start-1')
+    expect(await text(/^working$/)).toBe('working')
+    expect(await text(/^all worked by/)).toBe('all worked by start-1')
+    expect(await text(/^Asked: go$/)).toBe('Asked: go')
+    expect(await text(/^make sub$/)).toBe('make sub')
+    expect(await ui.find({ text: /^ACs 1\/2$/ })).toBeDefined()
+    expect(await text(/^Q1$/)).toBe('Q1')
+    expect(await text('which sign?')).toBe('which sign?')
+    expect(await text(/OPEN · 2$/)).toBe('▾ OPEN · 2')
+    expect(await text(/WAITING ON YOU · 1$/)).toBe('▾ WAITING ON YOU · 1')
+    expect(await text(/DONE · 1$/)).toBe('▾ DONE · 1')
+    expect(await text('it subtracts')).toBe('it subtracts')
+    expect(await text('pick a name')).toBe('pick a name')
+    expect(await text('it adds')).toBe('it adds')
+    const props = async (t: string) => (await ui.find({ type: 'Text', text: t }))?.props
+    expect(await props('it subtracts')).toMatchObject({ maxLines: 2 })
+    expect(await props('it adds')).toMatchObject({ maxLines: 1 })
+    expect((await ui.find({ type: 'Box' }))?.props).toMatchObject({ overflow: 'hidden' })
     await ui.unmount()
     const band = await $.ui.mount({ ...BAND, surface })
-    expect((await band.find({ type: 'Text', text: /flow f/ }))?.text).toBe('flow f › start (paused) · start-1 working · ACs 1/2 · 1 open · 1 question ')
+    expect((await band.find({ type: 'Text', text: 'f › start' }))?.text).toBe('f › start')
+    expect((await band.find({ type: 'Text', text: '‖ paused' }))?.text).toBe('‖ paused')
+    expect((await band.find({ type: 'Button', key: 'board' }))?.text).toBe('▸ Board')
     await band.press({ key: 'board' })
     await band.unmount()
   }
@@ -87,17 +119,32 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   files.set('/home/me/.claude/work-queue/s1.md', `${files.get('/home/me/.claude/work-queue/s1.md')}- [ ] AC: it divides :: make div\n`)
   await $.tool.call({ tool: 'mcp__flow__status' })
   const later = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await later.find({ type: 'Text', text: /it divides/ }))?.text).toBe('○ it divides')
+  expect((await later.find({ type: 'Text', text: /it divides/ }))?.text).toBe('it divides')
   await later.unmount()
 
   await $.tool.call({ tool: 'mcp__flow__resume' })
   // The person stops and lets go a run from the board itself.
   const held = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await held.press({ key: 'pause' })
-  expect((await held.find({ type: 'Text', text: /^f/ }))?.text).toBe('f (paused)')
+  expect((await held.find({ type: 'Text', text: /paused$/ }))?.text).toBe('‖ paused')
   await held.press({ key: 'pause' })
-  expect((await held.find({ type: 'Text', text: /^f/ }))?.text).toBe('f')
+  expect((await held.find({ type: 'Text', text: /running$/ }))?.text).toBe('● running')
+  expect((await held.find({ type: 'Button', key: 'pause' }))?.text).toBe('Pause')
+  // An item is shown whole when pressed, and cut again; a group folds.
+  await held.press({ key: 'item-2' })
+  expect((await held.find({ type: 'Text', text: 'it subtracts' }))?.props.maxLines).toBe(undefined)
+  await held.press({ key: 'item-2' })
+  expect((await held.find({ type: 'Text', text: 'it subtracts' }))?.props.maxLines).toBe(2)
+  await held.press({ key: 'group-OPEN' })
+  expect(await held.find({ type: 'Text', text: 'it subtracts' })).toBe(undefined)
+  await held.press({ key: 'group-OPEN' })
   await held.unmount()
+  // While the board is open the band draws nothing: never both blocks, with the chat between.
+  isBoardOpen = true
+  const hidden = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await hidden.find({ type: 'Button', key: 'board' })).toBe(undefined)
+  await hidden.unmount()
+  isBoardOpen = false
   // A question is answered where it is shown; the session hears the answer with the next prompt, once.
   const asked = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await asked.input({ key: 'answer-1', text: ' minus\n' })
@@ -111,7 +158,7 @@ test('the pane shows the steps of the run, the one it stands on and who works it
   await $.tool.call({ tool: 'mcp__flow__step', id: 'end' })
   expect(opened).toEqual(['flow', 'flow', 'flow', 'flow', 'flow'])
   const done = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await done.find({ type: 'Text' }))?.text).toBe('No flow is running.')
-  expect((await done.find({ type: 'Text', text: /it subtracts/ }))?.text).toBe('○ it subtracts')
+  expect((await done.find({ type: 'Text', text: 'No flow is running' }))?.text).toBe('No flow is running')
+  expect((await done.find({ type: 'Text', text: /it subtracts/ }))?.text).toBe('it subtracts')
   await done.unmount()
 })

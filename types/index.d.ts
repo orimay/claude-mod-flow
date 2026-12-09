@@ -4,20 +4,32 @@ export type Run = {
   step: string
   steps: string[]
   isPaused: boolean
-  /** `last`: the command line or the tool of its latest call. */
-  agents: { name: string; isBusy: boolean; turns: number; last?: string }[]
+  /** What the run was asked: the message its first step's agent was given. */
+  request?: string
+  /** Each step's job: its config `description`, or its prompt's first sentence. */
+  about?: Record<string, string>
+  /** Why the step's agent could not be started. */
+  failed?: string
+  /** `step`: the step it works; `last`: the command line or the tool of its latest call;
+   * `doing`: the message it works on; `ac`: the AC its latest `prove` or `red` named. */
+  agents: { name: string; step?: string; isBusy: boolean; turns: number; last?: string; doing?: string; ac?: string }[]
 }
 
 /** What is drawn of the work: the run, the queue's items and the questions still open. */
 export type Board = {
   run: Run | null
-  items: { text: string; state: 'open' | 'done' | 'waits'; isAc: boolean }[]
+  /** `line`: its line in the queue file, from 1, as the `prove` tool names an AC. */
+  items: { line: number; text: string; state: 'open' | 'done' | 'waits'; isAc: boolean }[]
   questions: { id: number; text: string }[]
+  /** Nothing was drawn yet: the run is not known to be absent. */
+  isLoading?: true
+  /** A config that does not load: what is wrong with it. */
+  error?: string
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    flow: { board: Shaped<Board> }
+    flow: { board: Shaped<Board>; toggled: string[] }
   }
   /** The mod's own tools, so a hook on one reads its input typed. */
   interface McpToolInputs {

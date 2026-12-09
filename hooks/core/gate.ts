@@ -60,13 +60,21 @@ export function stepOf(saved: Saved | undefined, flow: Flow, agentId: string): {
 }
 
 /** Why the call is refused, when the run refuses it: a step's agent keeps to its step's `deny`
- * and `write`, and the session leaves the work to the step's agent. */
-export async function gateRefusal(ports: Ports, place: Place, asked: Asked): Promise<string | undefined> {
+ * and `write`, and the session leaves the work to the step's agent. With no live run the session
+ * starts a flow before it edits the work (`entry`); `projects` are those the folder lists. */
+export async function gateRefusal(ports: Ports, place: Place, asked: Asked, projects: string[] = []): Promise<string | undefined> {
   const [saved, config] = [await ports.load(), await ports.config()]
   const state = saved?.state ?? emptyState()
   const flow = effectiveFlow(config, state, saved?.snapshot)
-  if (flow === undefined || state.done === true || state.step === undefined) return undefined
   const abs = asked.file === undefined ? undefined : absolute(place, asked.file)
+  if (flow === undefined || state.done === true || state.step === undefined) {
+    const entry = config.entry as { say?: string; in?: string } | null | undefined
+    if (asked.agentId !== undefined || abs === undefined || entry?.say === undefined) return undefined
+    // The flow's own files, and files of no project (a scratchpad, the person's notes), stay free.
+    if (isBookkeeping(place, abs) || !abs.startsWith(`${place.root}/`)) return undefined
+    const into = projects.length === 0 ? '' : (entry.in ?? '').replace('{projects}', projects.join(', '))
+    return entry.say.replace('{flows}', Object.keys(config.flows ?? {}).join(', ') || 'none').replace('{in}', into)
+  }
 
   if (asked.agentId === undefined) {
     if (state.paused !== undefined || abs === undefined || isBookkeeping(place, abs)) return undefined

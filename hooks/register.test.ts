@@ -69,7 +69,8 @@ test('the flow tools are in the prompt from the start, and a run is kept per pro
 
   expect((await $.tool.call({ tool: 'mcp__flow__status' })).result).toBe('flow "f" at step "start"; exit now: end')
   expect((await $.tool.call({ tool: 'mcp__flow__step', id: 'end' })).result).toBe('Flow "f" is at its end.')
-  expect(lines).toEqual([{ text: 'flow f › start' }, {}])
+  // The band above the prompt shows where the run stands; the status line does not repeat it.
+  expect(lines).toEqual([])
 })
 
 const AUTO = 'agents: { auto: true }\ntools:\n  shell: { Bash: command }\n  edit: { Edit: file_path }\nflows:\n  f:\n    start:\n      prompt: do the work\n      instructions: docs/start.md\n      then:\n        - to: ship\n          when: { command: ^pnpm test }\n    ship:\n      prompt: ship it\n      instructions: docs/ship.md\n      then: [end]\n'
@@ -154,6 +155,59 @@ test('a step is worked by its agent: the mod spawns it, keeps its calls, and mov
   expect(told).toEqual(['Flow "f" is at its end.\nFrom ship-1:\nshipped'])
 })
 
+test('an agent whose turn ends while its own background command runs is still working: nothing is judged or said until its next turn ends', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const sent: string[] = []
+  const told: string[] = []
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: '/work' }))
+  // A shell `cd`, or the directory of the agent whose call this is: never where the project is.
+  on('session.cwd', () => ({ value: '/drifted' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('env.get', () => ({ value: '/home/me' }))
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('/schema/flow.schema.json')) return { value: '{"type":"object"}' }
+    if (e.path.endsWith('/defaults.yaml')) return { value: AUTO.replace('tools:\n', 'tools:\n  background: { Bash: run_in_background }\n') }
+    throw new Error('no such file')
+  })
+  on('store.get', (_, e) => ({ value: store.get(e.key), version: store.has(e.key) ? 1 : 0 }))
+  on('store.set', (_, e) => {
+    store.set(e.key, e.value)
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('agent.spawn', () => ({ model: 'opus', result: { agentId: 'a1' } }) as never)
+  on('session.send', (_, e) => {
+    sent.push(e.text)
+    return { isDelivered: true as const }
+  })
+  on('prompt.submit', (_, e) => {
+    told.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('clock.now', () => ({ value: 1 }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: 'started' }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__flow__start', flow: 'f' })
+  await $.tool.call({ tool: 'mcp__flow__agent', message: 'build it' })
+  await $.tool.call({ tool: 'Bash', command: 'make', run_in_background: true, agentId: 'a1' })
+  await $.turn.complete({ answer: 'waiting on make', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a1' })
+  await $.turn.complete({ answer: 'ok', reason: 'answer', durationMs: 1, isAborted: false, turnId: 'm1' })
+  // Not sent back, and the session hears nothing: the agent waits on its own command.
+  expect(sent).toEqual([])
+  expect(told).toEqual([])
+  // Its command ends and wakes it; the turn that follows is judged.
+  await $.turn.start({ text: 'make ended', turnId: 't2', agentId: 'a1' })
+  await $.turn.complete({ answer: 'built, untested', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'a1' })
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toContain('no exit of step "start" holds yet')
+})
+
 test('an agent that leaves its step undone is sent back once, and a session that stops short of the end is told what the run waits for', async ($, on) => {
   const store = new Map<string, unknown>()
   const sent: string[] = []
@@ -198,10 +252,16 @@ test('an agent that leaves its step undone is sent back once, and a session that
   expect(told.length).toBe(1)
 
   await $.tool.call({ tool: 'mcp__flow__agent', message: 'build it' })
+  // While the step's agent works, the session's turn ends unprompted: the run is told when the agent is idle.
+  await $.turn.complete({ answer: 'waiting', reason: 'answer', durationMs: 1, isAborted: false, turnId: 'mb' })
+  expect(told.length).toBe(1)
   await $.turn.complete({ answer: 'shall I test?', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a1' })
   expect(sent).toEqual([
     'no exit of step "start" holds yet:\n- ship: {"command":"^pnpm test"}: no such successful call by start-1 after its last edit\nNobody answers a question asked in your reply. Do everything of your work that is left; if your share is done, or the rest is beyond you, end your turn again and say exactly what is done and what is not.',
   ])
+  expect(told.length).toBe(1)
+  // Sent back, it works again: still nothing for the session.
+  await $.turn.complete({ answer: 'waiting', reason: 'answer', durationMs: 1, isAborted: false, turnId: 'mc' })
   expect(told.length).toBe(1)
   await $.turn.complete({ answer: 'cannot: no pnpm here', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'a1' })
   expect(sent.length).toBe(1)
@@ -666,7 +726,7 @@ test('an isolated step is worked in a workspace of the run: a copy outside the p
 })
 
 test('a flow config that no longer fits is named to the session with how to repair it, and every step agent is told the config is its to keep fitting', async ($, on) => {
-  const FITS = 'agents:\n  auto: true\n  effort: low\n  repair: Repair .claude/flow.yaml yourself.\ncontext:\n  advise:\n    half: { at: 0.5, say: Half full. }\nflows:\n  f:\n    start:\n      prompt: do the work\n      instructions: .claude/flow/steps/start.md\n      then: [end]\n'
+  const FITS = 'agents:\n  auto: true\n  effort: low\n  repair: Repair .claude/flow.yaml yourself.\n  rulings: Put nothing off.\ncontext:\n  advise:\n    half: { at: 0.5, say: Half full. }\nflows:\n  f:\n    start:\n      prompt: do the work\n      instructions: .claude/flow/steps/start.md\n      then: [end]\n'
   const store = new Map<string, unknown>()
   const spawned: string[] = []
   on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
@@ -708,7 +768,7 @@ test('a flow config that no longer fits is named to the session with how to repa
   expect((await $.tool.call({ tool: 'mcp__flow__status' })).result).toBe(`no flow is running (flows: f)\n${UNFIT}`)
   expect(String((await $.tool.call({ tool: 'mcp__flow__start', flow: 'f' })).result)).toContain(UNFIT)
   await $.tool.call({ tool: 'mcp__flow__agent', message: 'go' })
-  expect(spawned[0]).toContain('\nRepair .claude/flow.yaml yourself.\n\ngo')
+  expect(spawned[0]).toContain('\nRepair .claude/flow.yaml yourself.\nPut nothing off.\n\ngo')
   // The agent's requests go at the configured effort; the session's own are left as they are.
   for (const agentId of ['a1', undefined]) for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'opus', messageCount: 1, ...(agentId === undefined ? {} : { agentId }) })) void _
   expect(efforts).toEqual(['low', undefined])
@@ -814,4 +874,37 @@ test('a root that lists `projects` starts a flow in one of them: the run is that
   const here = await $.tool.call({ tool: 'mcp__flow__start', flow: 'f', in: '.' })
   expect(String(here.result)).toContain('Flow "f", step "start": do the work')
   expect(store.has('run:/work:s1')).toBe(true)
+})
+
+test('with no run the session is told to start a flow before it edits the work; `entry: null` lets it edit', async ($, on) => {
+  let project = 'projects: [apps/a]\n'
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__flow__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('env.get', () => ({ value: '/home/me' }))
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('/schema/flow.schema.json')) return { value: '{"type":"object"}' }
+    if (e.path.endsWith('/defaults.yaml')) return { value: `${PROVING}entry:\n  say: 'start a flow ({flows}){in}'\n  in: ' in {projects}'\n` }
+    if (e.path === '/work/.claude/flow.yaml') return { value: project }
+    throw new Error('no such file')
+  })
+  on('fs.exists', () => ({ value: false }))
+  const store = new Map<string, unknown>()
+  on('store.get', (_, e) => ({ value: store.get(e.key), version: store.has(e.key) ? 1 : 0 }))
+  on('store.set', (_, e) => {
+    store.set(e.key, e.value)
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('tool.call', () => ({ result: 'ok' }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  const refused = await $.tool.call({ tool: 'Edit', file_path: '/work/apps/a/src/x.ts' })
+  expect(refused.deny).toBe('start a flow (f) in apps/a')
+  expect((await $.tool.call({ tool: 'Edit', file_path: '/work/.claude/flow.yaml' })).deny).toBe(undefined)
+  expect((await $.tool.call({ tool: 'Edit', file_path: '/work/apps/a/src/x.ts', agentId: 'a1' })).deny).toBe(undefined)
+  project = 'entry: null\n'
+  expect((await $.tool.call({ tool: 'Edit', file_path: '/work/src/x.ts' })).deny).toBe(undefined)
 })

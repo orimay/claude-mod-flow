@@ -24,15 +24,21 @@ Where `/plugin` is not offered (an editor extension), from a shell:
 claude plugin install flow --marketplace orimay/claude-mod-flow
 ```
 
+`--marketplace` adds the marketplace (this repository) when it is not added yet. The same in two steps:
+
+```
+/plugin marketplace add orimay/claude-mod-flow
+/plugin install flow@flow
+```
+
 ## Use
 
-The model drives a run with `start`, `step`, `status`, `agent`, `pause` and `resume`. Ask for the work; the session starts the fitting flow and hands each step to its agent.
+The model drives a run with `start`, `step`, `status`, `agent`, `pause` and `resume`. Ask for the work; the session starts the fitting flow and hands each step to its agent. With no live run the session's edit of a project file is refused until it starts one (`entry`); the flow's own files, files outside the project and a paused run stay free, and `entry: null` in a `flow.yaml` turns it off.
 
 - Three skills tell the model how: `fulfill` (carrying a request through a flow), `flow-config` (reading, extending and repairing the config), `ask-later` (parking a question).
-- The board shows the work without asking: the run's steps, the one it stands on and who works it; the questions parked for you; the queue, each item with where it stands. It opens beside the chat when a run starts, and when a session starts with work left. Its button pauses a run or lets it go on, and a question is answered in the field under it: the session hears the answer with your next message.
-- A line above the prompt says the same in short (`flow <name> › <step> · ACs 3/7 · 1 question`) while anything is open; its `Board` button opens the board.
-- `/flow-mod` opens the board too, and lists the flows the merged config holds.
-- The status line shows `flow <name> › <step>` while a run goes.
+- The board shows the work without asking: a header with the flow, its status and the Pause button; what the run was asked; its steps, each marked passed, current or later, the current one saying what it does (press another for its own), with the agents working it under it; the ACs as a progress bar; the questions parked for you; the queue grouped as open, waiting on you and done, the item in work marked with its agent's name. Press an item or a last call to read it whole, a group's caption to fold it. It opens beside the chat when a run starts, and when a session starts with work left. Its button pauses a run or lets it go on, and a question is answered in the field under it: the session hears the answer with your next message.
+- A line above the prompt is the board collapsed (`<flow> › <step> · ACs 3/7 · 1 question`) while anything is open and the board is closed; its `▸ Board` button expands it, and `▾ Board` in the board's header collapses it back. The run goes on with the board closed.
+- `/flow-board` opens the board; `/flow-mod` opens it too, and lists the flows the merged config holds.
 - `ask` parks a question only you can settle in `.claude/questions.md` without stopping the work; the questions are put to you when the session stops, and `answer` records what you say. `answers` in the config holds what you settled in advance: a question one of them answers is never parked.
 - `pause` stops a run that cannot go on as it is; `resume` lets it go on. A step entered more times than its `max` pauses the run and says what keeps failing; an entry after a pass that added an item to the queue is not counted, so a loop that still finds things goes on.
 

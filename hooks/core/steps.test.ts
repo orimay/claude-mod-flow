@@ -66,7 +66,15 @@ test('steps: with `guards.dry`, `max` counts only the entries after a pass that 
 
 test('steps: a move finds something when the queue holds an item it did not hold at the move before', () => {
   const first = tally(undefined, ['a'], 'retry')
-  expect(first).toEqual({ seen: ['a'], fresh: { retry: 1 } })
+  expect(first).toMatchObject({ seen: ['a'], fresh: { retry: 1 } })
   expect(tally(first, ['a'], 'retry')).toEqual(first)
-  expect(tally(first, ['a', 'b'], 'retry')).toEqual({ seen: ['a', 'b'], fresh: { retry: 2 } })
+  expect(tally(first, ['a', 'b'], 'retry')).toMatchObject({ seen: ['a', 'b'], fresh: { retry: 2 } })
+})
+
+test('steps: what a judging step found in its own pass counts for its next entry, though the move out of it saw it first', () => {
+  const judged = tally(undefined, ['a'], 'validate')
+  const fixing = tally(judged, ['a', 'gap'], 'retry')
+  expect(tally(fixing, ['a', 'gap'], 'validate').fresh).toEqual({ validate: 2, retry: 1 })
+  const again = tally(tally(fixing, ['a', 'gap'], 'validate'), ['a', 'gap'], 'retry')
+  expect(tally(again, ['a', 'gap'], 'validate').fresh).toEqual({ validate: 2, retry: 1 })
 })
